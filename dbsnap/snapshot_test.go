@@ -151,8 +151,20 @@ func TestParseURL(t *testing.T) {
 }
 
 func TestRedact(t *testing.T) {
-	if got := redact("mysql://root:secret@127.0.0.1/blog"); strings.Contains(got, "secret") {
-		t.Fatalf("password leaked: %s", got)
+	for _, raw := range []string{
+		"mysql://root:secret@127.0.0.1/blog",
+		"postgres://app:s3cr%t@db.internal/app",      // does not parse as a URL
+		"postgres://app:p@ss:secret@db.internal/app", // an @ in the password
+		"root:secret@tcp(127.0.0.1:3306)/blog",       // the MySQL driver's own form
+		"postgres://db.internal/app?user=app&password=secret",
+	} {
+		got := redact(raw)
+		if strings.Contains(got, "secret") || strings.Contains(got, "s3cr") || !strings.Contains(got, "xxxxx") {
+			t.Errorf("redact(%q) = %q", raw, got)
+		}
+	}
+	if got := redact("sqlite:storage/app.sqlite"); got != "sqlite:storage/app.sqlite" {
+		t.Errorf("a URL without a password changed: %q", got)
 	}
 }
 

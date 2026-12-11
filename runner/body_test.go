@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -230,5 +231,21 @@ func TestCompareHeaders(t *testing.T) {
 	want := `header cache-control: old "no-store", new "max-age=60"`
 	if d := res.Steps[0].Diffs; len(d) != 1 || d[0] != want {
 		t.Fatalf("diffs = %q, want %q", d, want)
+	}
+}
+
+// An answer past the cap is an error, not cut short: two answers that only
+// differ after it would compare equal.
+func TestBodyOverTheCapIsAnError(t *testing.T) {
+	big := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write(bytes.Repeat([]byte("x"), maxBody+1))
+	}))
+	t.Cleanup(big.Close)
+
+	res := runBody(t, big, big, nil, scenario.Step{Get: "/export"})
+
+	if !res.Errored() || res.Steps[0].Err == nil || !strings.Contains(res.Steps[0].Err.Error(), "more than 10 MiB") {
+		t.Fatalf("result = %+v", res.Steps[0])
 	}
 }

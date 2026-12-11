@@ -149,7 +149,9 @@ type Expect struct {
 	Status int `yaml:"status"`
 }
 
-// LoadConfig reads and validates a parity.yaml file.
+// LoadConfig reads and validates a parity.yaml file. A key it does not
+// know is an error, not ignored: a misspelt "track_table" would otherwise
+// leave the database unchecked with nothing said.
 func LoadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -157,7 +159,7 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if err := yaml.UnmarshalWithOptions(data, &cfg, yaml.Strict()); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 
@@ -211,7 +213,9 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// Load reads and validates a scenario file.
+// Load reads and validates a scenario file. As in LoadConfig, a key it
+// does not know is an error: a misspelt "expcet" would leave a step
+// unchecked.
 func Load(path string) (*Scenario, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -219,7 +223,7 @@ func Load(path string) (*Scenario, error) {
 	}
 
 	var sc Scenario
-	if err := yaml.Unmarshal(data, &sc); err != nil {
+	if err := yaml.UnmarshalWithOptions(data, &sc, yaml.Strict()); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 

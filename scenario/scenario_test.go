@@ -30,6 +30,7 @@ func TestLoadConfig(t *testing.T) {
 		{"bad table", "old: {url: http://127.0.0.1:8000, db: 'sqlite:a'}\nnew: {url: http://127.0.0.1:8080, db: 'sqlite:b'}\ntrack_tables: ['posts; drop']\n", "is not a table name"},
 		{"reset on one side", "old: {url: http://127.0.0.1:8000, reset: 'php artisan migrate:fresh --seed'}\nnew: {url: http://127.0.0.1:8080}\n", "old.reset and new.reset must be set together"},
 		{"bad ignore path", "old: {url: http://127.0.0.1:8000}\nnew: {url: http://127.0.0.1:8080}\nignore: {json: [id]}\n", "ignore.json: path \"id\" must start with $"},
+		{"unknown key", "old: {url: http://127.0.0.1:8000, db: 'sqlite:a'}\nnew: {url: http://127.0.0.1:8080, db: 'sqlite:b'}\ntrack_table: [posts]\n", "track_table"},
 	}
 
 	for _, tt := range tests {
@@ -64,7 +65,9 @@ func TestLoadScenario(t *testing.T) {
 		{"name defaults to file", "steps:\n  - get: /\n", "s.yaml", ""},
 		{"no steps", "name: Empty\n", "", "no steps"},
 		{"post with form", "steps:\n  - get: /login\n  - post: /login\n    form: {email: a@b.c, password: secret}\n    expect: {status: 302}\n", "s.yaml", ""},
-		{"unknown method", "steps:\n  - get: /\n  - put: /x\n", "", "step 2: needs get or post"},
+		// A key parity does not know is an error, not left unchecked.
+		{"unknown method", "steps:\n  - get: /\n  - put: /x\n", "", "put"},
+		{"misspelt expect", "steps:\n  - get: /\n    expcet: {status: 200}\n", "", "expcet"},
 		{"get and post", "steps:\n  - get: /\n    post: /\n", "", "step 1: has both get and post"},
 		{"form on get", "steps:\n  - get: /\n    form: {a: b}\n", "", "step 1: form is only allowed on post steps"},
 	}

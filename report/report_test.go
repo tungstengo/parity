@@ -112,11 +112,15 @@ func TestTerminal(t *testing.T) {
 	out := buf.String()
 
 	for _, want := range []string{
-		"FAIL  Guest pages (scenarios/01.yaml)",
+		// A step parity could not send makes the scenario an ERROR, not
+		// a difference between the apps.
+		"ERROR  Guest pages (scenarios/01.yaml)",
+		"  error 3. POST /posts\n        new: connection refused",
 		"  reset both apps (2s)",
+		"ERROR  Broken setup (scenarios/02.yaml)",
 		"  error: old reset: exit status 1",
 		"PASS  All good",
-		"3 scenarios, 2 failed; 4 steps, 2 with differences",
+		"3 scenarios, 2 failed; 4 steps, 1 with differences",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)

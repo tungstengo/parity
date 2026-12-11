@@ -80,6 +80,21 @@ type Result struct {
 }
 
 // Failed reports whether setup failed or any step differed or errored.
+// Errored reports whether parity could not finish the scenario: a reset,
+// a database or a request that failed, such as an app that does not
+// answer. That is not a difference between the apps, and the run exits 2.
+func (r Result) Errored() bool {
+	if r.Err != nil {
+		return true
+	}
+	for _, s := range r.Steps {
+		if s.Err != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (r Result) Failed() bool {
 	if r.Err != nil {
 		return true

@@ -101,7 +101,7 @@ func newRunCmd() *cobra.Command {
 				res := r.Run(cmd.Context(), sc)
 				results = append(results, res)
 				failed = failed || res.Failed()
-				setupFailed = setupFailed || res.Err != nil
+				setupFailed = setupFailed || res.Errored()
 
 				if failFast && res.Failed() {
 					break

@@ -9,3 +9,6 @@ First public release.
 - `parity run` compares status codes, redirects, headers, JSON field by field, Inertia props and database changes between two apps, with scenario files in YAML, app resets, HTML and JUnit reports and a non-zero exit code on differences.
 - `parity discover` writes a smoke test of every page from the PHP app's routes; `parity explain` shows both answers to one step, ready for an issue or an AI agent; `parity init` writes a starting configuration.
 - Release archives for Linux, macOS and Windows (amd64, arm64) with checksums.
+- Nothing is skipped in silence: a key `parity.yaml` or a scenario does not know is an error (a misspelt `expcet` used to leave a step unchecked); an app that does not answer, or an answer over 10 MiB, stops the step and the run exits 2, "could not run", instead of 1, "the apps differ".
+- Passwords in database URLs stay hidden in messages also when the URL does not parse, is the MySQL driver's own form or carries `password=` in its query.
+- The README says what parity does not check: HTML outside Inertia, tables outside `track_tables`, concurrency, answers over 10 MiB.

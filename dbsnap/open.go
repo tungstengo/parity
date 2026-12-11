@@ -134,14 +134,27 @@ func sqlitePath(rest, baseDir string) string {
 	return p
 }
 
-// redact hides a password in a database URL so it never reaches output.
+// redact hides a password in a database URL so it never reaches output,
+// also when the URL does not parse (a password with an @ or a %), when it
+// is a driver's own form (root:secret@tcp(host)/db) and in a password
+// query parameter.
 func redact(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.User == nil {
-		return rawURL
+	out := rawURL
+	if u, err := url.Parse(rawURL); err == nil && u.User != nil && u.Scheme != "" {
+		if _, ok := u.User.Password(); ok {
+			u.User = url.UserPassword(u.User.Username(), "xxxxx")
+		}
+		out = u.String()
+	} else {
+		out = userPassword.ReplaceAllString(out, "${1}:xxxxx@")
 	}
-	if _, ok := u.User.Password(); ok {
-		u.User = url.UserPassword(u.User.Username(), "xxxxx")
-	}
-	return u.String()
+	return passwordParam.ReplaceAllString(out, "${1}=xxxxx")
 }
+
+var (
+	// userPassword is "user:password@" at the start, after an optional
+	// scheme, up to the last @ before the host.
+	userPassword = regexp.MustCompile(`^((?:[A-Za-z][A-Za-z0-9+.-]*://)?[^:/@]*):[^/]*@`)
+	// passwordParam is a password in the query: ?password=..., &pwd=...
+	passwordParam = regexp.MustCompile(`(?i)\b(password|passwd|pwd|pass)=[^&\s]*`)
+)

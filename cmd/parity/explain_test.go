@@ -91,3 +91,17 @@ func TestExplainRejectsBadStep(t *testing.T) {
 		}
 	}
 }
+
+// An app that does not answer is parity unable to run, exit 2, not a
+// difference between the apps, exit 1.
+func TestRunExitsTwoWhenAnAppIsDown(t *testing.T) {
+	down := httptest.NewServer(http.NotFoundHandler())
+	downURL := down.URL
+	down.Close()
+	config, file := explainProject(t, postsApp(t, "a"), downURL)
+
+	var out, errOut bytes.Buffer
+	if code := execute([]string{"run", "-c", config, file}, &out, &errOut); code != exitError {
+		t.Fatalf("exit code = %d, want %d\n%s%s", code, exitError, out.String(), errOut.String())
+	}
+}

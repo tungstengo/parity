@@ -100,6 +100,19 @@ Each side gets its own cookie jar, so logins and CSRF tokens are kept apart. `po
 | Headers | Only those in `compare_headers`; `content-type` ignoring case and spaces |
 | Database | The rows each step added and removed in `track_tables`, per side, as multisets; an update shows as removed + added, and one that only touched ignored columns disappears. Values are normalised: booleans to `1`/`0`, times to UTC |
 
+## What it does not check
+
+Parity proves what it compares, and only that. Know where it stops:
+
+- **HTML pages that are not Inertia.** A Blade page is compared by status and redirect only, not by its markup. Check those with your own tests, or put their data behind Inertia or JSON first.
+- **Order inside arrays matters, order of keys does not.** A list the new app returns in another order is a difference, which is usually right (a sorted list) and sometimes noise (an unordered set): ignore that field with `ignore.json`.
+- **Only the tables in `track_tables`.** Writes to other tables, files, queues, mail and calls to other services are not seen. Track every table the scenario touches.
+- **One request at a time.** Each side runs the steps in order with one session; races, locks and load are out of scope.
+- **Answers up to 10 MiB.** A larger answer stops the step with an error rather than comparing part of it.
+- **The same starting data.** Without `reset` on both sides, a difference may come from the data rather than the code.
+
+Tools that record traffic and replay it (shadow traffic, request mirroring) cover what real users do; parity covers what your scenarios say, before anyone uses the new app. They work well together.
+
 ## Commands
 
 | Command | |
@@ -110,7 +123,7 @@ Each side gets its own cookie jar, so logins and CSRF tokens are kept apart. `po
 | `parity explain <scenario> <step>` | Run a scenario up to one step and show both apps' full answers to it: status, headers, body, database changes, differences on top. `--markdown` writes it ready for an issue or an AI agent |
 | `parity --version` | |
 
-Exit codes: `0` the apps match, `1` they differ, `2` parity could not run (bad config, a failed reset, an unreachable database).
+Exit codes: `0` the apps match, `1` they differ, `2` parity could not run (a bad config or a key it does not know, a failed reset, a database or an app that does not answer, an answer over 10 MiB).
 
 ## Hand a difference to your AI agent
 

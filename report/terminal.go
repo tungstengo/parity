@@ -14,8 +14,14 @@ func Terminal(w io.Writer, results []runner.Result) {
 	var steps, failedSteps, failedScenarios int
 
 	for _, res := range results {
+		// ERROR is parity unable to run (an app down, a failed reset);
+		// FAIL is the apps answering differently.
 		mark := "PASS"
-		if res.Failed() {
+		switch {
+		case res.Errored():
+			mark = "ERROR"
+			failedScenarios++
+		case res.Failed():
 			mark = "FAIL"
 			failedScenarios++
 		}
@@ -35,11 +41,13 @@ func Terminal(w io.Writer, results []runner.Result) {
 				continue
 			}
 
+			if s.Err != nil {
+				fmt.Fprintf(w, "  error %d. %s %s\n", s.Number, s.Method, s.Path)
+				fmt.Fprintf(w, "        %v\n", s.Err)
+				continue
+			}
 			failedSteps++
 			fmt.Fprintf(w, "  diff  %d. %s %s\n", s.Number, s.Method, s.Path)
-			if s.Err != nil {
-				fmt.Fprintf(w, "        error: %v\n", s.Err)
-			}
 			for _, d := range s.Diffs {
 				fmt.Fprintf(w, "        %s\n", d)
 			}

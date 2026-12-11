@@ -47,7 +47,9 @@ type response struct {
 	page map[string]any // Inertia page object, when kind is kindPage
 }
 
-// maxBody caps how much of a response body is read.
+// maxBody caps how much of a response body is read. A larger answer is an
+// error rather than cut short: two answers that only differ past the cap
+// would otherwise compare equal.
 const maxBody = 10 << 20
 
 func newSession(side scenario.Side, csrf scenario.CSRF) (*session, error) {
@@ -136,9 +138,12 @@ func (s *session) send(ctx context.Context, method string, target *url.URL, form
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		return response{}, fmt.Errorf("reading body: %w", err)
+	}
+	if len(data) > maxBody {
+		return response{}, fmt.Errorf("%s %s answered more than %d MiB, more than parity compares", req.Method, target, maxBody>>20)
 	}
 
 	out := response{

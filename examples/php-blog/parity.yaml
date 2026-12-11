@@ -1,0 +1,20 @@
+# Parity between the Laravel PHP blog (old) and its Laravel for Go port (new).
+# Start both apps first (see README.md), then run: parity run
+old:
+  url: http://127.0.0.1:8100
+  db: sqlite:php/database/database.sqlite
+  dir: php
+  reset: php artisan migrate:fresh --seed --force
+new:
+  url: http://127.0.0.1:8200
+  db: sqlite:go/storage/database.sqlite
+  dir: go
+  reset: go run . migrate:fresh --seed --force
+
+track_tables: [users, posts]
+
+ignore:
+  # bcrypt hashes and timestamps differ on every run; ids are compared in
+  # JSON (both apps reseed in the same order) but not in table diffs
+  columns: [id, password, remember_token, created_at, updated_at]
+  json: ["$..created_at", "$.props.head"]

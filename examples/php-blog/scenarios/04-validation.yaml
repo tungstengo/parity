@@ -1,0 +1,11 @@
+name: An empty title is rejected the same way
+steps:
+  - get: /login
+  - post: /login
+    form: {email: admin@example.com, password: password}
+  - get: /posts
+  - post: /posts
+    form: {title: "", body: "Başlıksız"}
+    expect: {status: 302}
+  - get: /posts
+    inertia: true

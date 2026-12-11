@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parity report{{if .FailedScenarios}}: {{plural .FailedScenarios "scenario" "scenarios"}} failed{{else}}: no differences{{end}}</title>
+<style>
+:root {
+  --bg: #fbfaf8; --panel: #ffffff; --ink: #1d1b18; --muted: #6b665e; --line: #e7e3dc;
+  --pass: #1f7a4d; --pass-bg: #e8f4ec; --fail: #b4232c; --fail-bg: #fbeceb;
+  --warn: #9a5b00; --warn-bg: #fdf3e2; --code-bg: #f4f1ec;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161513; --panel: #1e1c1a; --ink: #ece8e1; --muted: #a39d93; --line: #34312c;
+    --pass: #5cc48d; --pass-bg: #1b2e23; --fail: #f07a80; --fail-bg: #3a1f21;
+    --warn: #e8b25c; --warn-bg: #33291a; --code-bg: #262320;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 40px 24px 80px; }
+header { margin-bottom: 32px; }
+h1 { font-size: 30px; line-height: 1.2; margin: 0 0 16px; font-weight: 650; }
+h1.pass { color: var(--pass); } h1.fail { color: var(--fail); }
+.sides { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0 0 18px; font-size: 14px; }
+.sides dt { color: var(--muted); } .sides dd { margin: 0; font-family: var(--mono); font-size: 13px; }
+.counts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.counts li { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; font-size: 14px; }
+.counts strong { font-size: 18px; margin-right: 4px; font-variant-numeric: tabular-nums; }
+details.scenario { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; overflow: hidden; }
+details.scenario[open] { padding-bottom: 6px; }
+summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 14px 18px; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "›"; color: var(--muted); font-size: 18px; width: 10px; transition: transform .15s; }
+details[open] > summary::before { transform: rotate(90deg); }
+summary:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.badge { font-size: 12px; font-weight: 650; letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; }
+.badge.pass { color: var(--pass); background: var(--pass-bg); } .badge.fail { color: var(--fail); background: var(--fail-bg); }
+.name { font-weight: 600; }
+.file { color: var(--muted); font-family: var(--mono); font-size: 12px; margin-left: auto; }
+.note { margin: 0 18px 10px 40px; color: var(--muted); font-size: 13px; }
+.error { margin: 0 18px 12px 40px; padding: 10px 14px; border-radius: 8px; background: var(--fail-bg); color: var(--fail);
+  font-family: var(--mono); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+table { width: calc(100% - 36px); margin: 0 18px; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.req { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.method { color: var(--muted); margin-right: 6px; }
+.mark { font-weight: 650; } .mark.pass { color: var(--pass); } .mark.fail { color: var(--fail); }
+tr.diffs td { padding-top: 0; }
+ul.diff { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+ul.diff li { display: flex; gap: 10px; align-items: baseline; background: var(--code-bg); border-radius: 6px; padding: 6px 10px; }
+ul.diff code { font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kind { flex: none; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--warn);
+  background: var(--warn-bg); border-radius: 4px; padding: 1px 6px; min-width: 64px; text-align: center; }
+footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  {{if .FailedScenarios}}
+  <h1 class="fail">{{plural .Diffs "difference" "differences"}}{{if .Errors}} and {{plural .Errors "error" "errors"}}{{end}} in {{plural .FailedScenarios "scenario" "scenarios"}}</h1>
+  {{else}}
+  <h1 class="pass">No differences</h1>
+  {{end}}
+  <dl class="sides">
+    <dt>Old</dt><dd>{{.Meta.OldURL}}</dd>
+    <dt>New</dt><dd>{{.Meta.NewURL}}</dd>
+  </dl>
+  <ul class="counts">
+    <li><strong>{{len .Results}}</strong> scenarios</li>
+    <li><strong>{{.FailedScenarios}}</strong> failed</li>
+    <li><strong>{{.Steps}}</strong> steps</li>
+    <li><strong>{{.DiffSteps}}</strong> with differences</li>
+  </ul>
+</header>
+
+{{range .Results}}
+<details class="scenario"{{if .Failed}} open{{end}}>
+  <summary>
+    {{if .Failed}}<span class="badge fail">FAIL</span>{{else}}<span class="badge pass">PASS</span>{{end}}
+    <span class="name">{{.Scenario.Name}}</span>
+    <span class="file">{{.Scenario.File}}</span>
+  </summary>
+  {{if .ResetTook}}<p class="note">Both apps reset in {{duration .ResetTook}}</p>{{end}}
+  {{if .Err}}<div class="error">{{.Err}}</div>{{end}}
+  {{if .Steps}}
+  <table>
+    <thead><tr><th>#</th><th>Request</th><th class="num">Old</th><th class="num">New</th><th class="num">Time</th><th></th></tr></thead>
+    <tbody>
+    {{range .Steps}}
+      <tr>
+        <td class="num">{{.Number}}</td>
+        <td class="req"><span class="method">{{.Method}}</span>{{.Path}}</td>
+        <td class="num">{{if .OldStatus}}{{.OldStatus}}{{else}}–{{end}}</td>
+        <td class="num">{{if .NewStatus}}{{.NewStatus}}{{else}}–{{end}}</td>
+        <td class="num">{{duration .Took}}</td>
+        <td>{{if .Passed}}<span class="mark pass" aria-label="same">✓</span>{{else}}<span class="mark fail" aria-label="different">✕</span>{{end}}</td>
+      </tr>
+      {{if .Err}}<tr class="diffs"><td></td><td colspan="5"><div class="error" style="margin:0">{{.Err}}</div></td></tr>{{end}}
+      {{if .Diffs}}
+      <tr class="diffs"><td></td><td colspan="5">
+        <ul class="diff">{{range .Diffs}}<li><span class="kind">{{kind .}}</span><code>{{.}}</code></li>{{end}}</ul>
+      </td></tr>
+      {{end}}
+    {{end}}
+    </tbody>
+  </table>
+  {{end}}
+</details>
+{{end}}
+
+<footer>Generated {{.Meta.Generated.Format "2006-01-02 15:04:05 MST"}} by parity.</footer>
+</main>
+</body>
+</html>

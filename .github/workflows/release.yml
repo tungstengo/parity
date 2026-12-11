@@ -1,0 +1,41 @@
+name: Release parity
+
+# Push a tag like v0.1.0: the tests run, then six binaries and their
+# checksums go to a GitHub release of the same name.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+      - name: Test
+        run: go vet ./... && go test ./...
+      - name: Build archives
+        run: scripts/release.sh "$GITHUB_REF_NAME"
+      - name: Check the Linux binary reports its version
+        run: |
+          want="parity $GITHUB_REF_NAME"
+          tar -xzf dist/parity_*_linux_amd64.tar.gz -C "$RUNNER_TEMP" parity
+          got="$("$RUNNER_TEMP/parity" --version)"
+          [ "$got" = "$want" ] || { echo "got $got, want $want"; exit 1; }
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$GITHUB_REF_NAME"
+          prerelease=""
+          case "$version" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "parity $version" \
+            --notes "Download the archive for your system, unpack it and put \`parity\` on your PATH. Or: \`go install github.com/tungstengo/parity/cmd/parity@$version\`. Check downloads against checksums.txt." \
+            $prerelease

@@ -1,0 +1,12 @@
+name: Guest pages
+steps:
+  - get: /
+    expect: {status: 302}
+  - get: /login
+  - get: /login
+    inertia: true
+  - get: /posts
+    expect: {status: 302}
+  - get: /api/posts
+  - get: /no-such-page
+    expect: {status: 404}

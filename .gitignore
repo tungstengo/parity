@@ -1,0 +1,25 @@
+# Binaries and release archives
+*.exe
+/dist/
+
+# The examples' installed dependencies and local data
+/examples/php-blog/php/vendor/
+/examples/php-blog/php/node_modules/
+/examples/php-blog/go/node_modules/
+/examples/php-blog/go/app-e2e
+/examples/php-blog/reports/
+.env
+*.sqlite
+*.sqlite-journal
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local AI tools' state
+.claude/
+.wrongstack/
+.temp_files/
+acp-sessions/

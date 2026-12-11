@@ -1,0 +1,14 @@
+name: Log in and publish a post
+steps:
+  - get: /login
+  - post: /login
+    form: {email: admin@example.com, password: password}
+    expect: {status: 302}
+  - get: /posts
+    inertia: true
+  - post: /posts
+    form: {title: "  Parity test  ", body: "Same on both sides."}
+    expect: {status: 302}
+  - get: /posts
+    inertia: true
+  - get: /api/posts

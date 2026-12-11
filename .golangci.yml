@@ -1,0 +1,26 @@
+version: "2"
+
+linters:
+  settings:
+    errcheck:
+      # Closing what was only read, and writing to a test server's response,
+      # have no error worth handling.
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (*database/sql.DB).Close
+        - (*database/sql.Rows).Close
+        - (*database/sql.Conn).Close
+        - (*github.com/tungstengo/parity/dbsnap.DB).Close
+        - (*github.com/tungstengo/parity/runner.Runner).Close
+        - (net/http.ResponseWriter).Write
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+  exclusions:
+    rules:
+      # Base[T]'s methods are reached only through the unexported Resource
+      # interface it satisfies once embedded in an app's resource type;
+      # unused does not follow that through a generic embedded type.
+      - path: (base_write|resource)\.go$
+        linters: [unused]

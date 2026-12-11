@@ -110,6 +110,9 @@ func mysqlDSN(rawURL string) (string, error) {
 
 var windowsDrive = regexp.MustCompile(`^/[A-Za-z]:`)
 
+// drivePath is a path that starts with a drive letter, such as C:/data.
+var drivePath = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
+
 func sqlitePath(rest, baseDir string) string {
 	p := rest
 	switch {
@@ -122,7 +125,9 @@ func sqlitePath(rest, baseDir string) string {
 		p = p[1:] // /C:/x → C:/x
 	}
 
-	rooted := filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`)
+	// A drive path (C:/x) is rooted on every OS, so a Windows path in a
+	// scenario file means the same on a Linux runner.
+	rooted := filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || drivePath.MatchString(p)
 	if !rooted && baseDir != "" {
 		p = filepath.Join(baseDir, p)
 	}

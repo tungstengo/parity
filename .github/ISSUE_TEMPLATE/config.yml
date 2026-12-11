@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A question or an idea
+    url: https://github.com/tungstengo/parity/discussions
+    about: How do I check..., would parity catch..., a port you checked with it. Discussions are the place.
+  - name: A security problem
+    url: https://github.com/tungstengo/parity/security/advisories/new
+    about: Report it privately, not in an issue. SECURITY.md says what happens next.

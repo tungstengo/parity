@@ -1,0 +1,24 @@
+name: Bug
+description: parity reports a difference that is not one, misses one, or does not run
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what you expected and what parity printed.
+    validations:
+      required: true
+  - type: textarea
+    id: explain
+    attributes:
+      label: parity explain --markdown
+      description: For a step that compares wrongly, paste `parity explain <scenario> <step> --markdown`. Remove anything private first.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: parity --version, and the frameworks on both sides.
+      placeholder: parity v0.1.0-alpha.1, Laravel 13, Laravel for Go v0.2.0
+    validations:
+      required: true

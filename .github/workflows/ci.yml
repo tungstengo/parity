@@ -96,7 +96,7 @@ jobs:
           cache-dependency-path: examples/php-blog/go/package-lock.json
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: "8.3"
+          php-version: "8.5"
           extensions: pdo_sqlite, sqlite3, mbstring
           tools: composer:v2
       - run: scripts/php-blog-e2e.sh

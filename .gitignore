@@ -20,6 +20,5 @@ Thumbs.db
 
 # Local AI tools' state
 .claude/
-.wrongstack/
 .temp_files/
 acp-sessions/

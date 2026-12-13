@@ -175,3 +175,34 @@ func rows(rs []Row) string {
 	}
 	return strings.Join(parts, "|")
 }
+
+// An update is one line naming what changed, not a removal and an addition;
+// a row both sides wrote differently is one line too; rows that only share
+// nulls, or differ in more than half their columns, stay apart.
+func TestCompareChangedRows(t *testing.T) {
+	before := Row{"email": "a@example.com", "name": "Admin", "verified_at": Null}
+	after := Row{"email": "a@example.com", "name": "Admin", "verified_at": "2026-12-13T10:00:00Z"}
+	newOnly := map[string]Changes{"users": {Added: []Row{after}, Removed: []Row{before}}}
+	got := Compare(map[string]Changes{"users": {}}, newOnly)
+	want := []string{`db users: row changed only in new: {email: "a@example.com", name: "Admin"} verified_at: from null to "2026-12-13T10:00:00Z"`}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	oldPost := Row{"title": "Hello", "body": "Same.", "status": "draft"}
+	newPost := Row{"title": "Hello", "body": "Same.", "status": "published"}
+	got = Compare(map[string]Changes{"posts": {Added: []Row{oldPost}}}, map[string]Changes{"posts": {Added: []Row{newPost}}})
+	want = []string{`db posts: row differs: {body: "Same.", title: "Hello"} status: old "draft", new "published"`}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// Two columns differ out of three, and the one they share is null: two
+	// unrelated rows, reported as they are.
+	a := Row{"title": "A", "body": "x", "deleted_at": Null}
+	b := Row{"title": "B", "body": "y", "deleted_at": Null}
+	got = Compare(map[string]Changes{"posts": {Added: []Row{a}}}, map[string]Changes{"posts": {Added: []Row{b}}})
+	if len(got) != 2 || !strings.Contains(got[0], "row added only in old") || !strings.Contains(got[1], "row added only in new") {
+		t.Fatalf("unrelated rows were paired: %q", got)
+	}
+}

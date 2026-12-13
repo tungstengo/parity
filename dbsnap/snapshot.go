@@ -161,7 +161,10 @@ func Diff(before, after Snapshot, ignore []string) map[string]Changes {
 }
 
 // Compare reports the differences between the changes the old and new apps
-// made, one line per row that only one side added or removed.
+// made. A row one side changed (removed in its old form, added in its new)
+// is one line naming the columns that changed; a row both sides wrote but
+// with different values is one line naming those; the rest is one line per
+// row only one side added or removed.
 func Compare(oldChanges, newChanges map[string]Changes) []string {
 	tables := make([]string, 0, len(oldChanges))
 	for t := range oldChanges {
@@ -172,20 +175,131 @@ func Compare(oldChanges, newChanges map[string]Changes) []string {
 	var lines []string
 	for _, t := range tables {
 		o, n := oldChanges[t], newChanges[t]
-		for _, r := range subtract(o.Added, n.Added) {
+		oAdded, nAdded := subtract(o.Added, n.Added), subtract(n.Added, o.Added)
+		oRemoved, nRemoved := subtract(o.Removed, n.Removed), subtract(n.Removed, o.Removed)
+
+		// An update on one side only: its old and new form, paired.
+		var changed []pair
+		changed, oRemoved, oAdded = pairUp(oRemoved, oAdded)
+		for _, p := range changed {
+			lines = append(lines, fmt.Sprintf("db %s: row changed only in old: %s %s", t, p.same(), p.change(fromTo)))
+		}
+		changed, nRemoved, nAdded = pairUp(nRemoved, nAdded)
+		for _, p := range changed {
+			lines = append(lines, fmt.Sprintf("db %s: row changed only in new: %s %s", t, p.same(), p.change(fromTo)))
+		}
+		// The same row written by both sides, with different values.
+		var differ []pair
+		differ, oAdded, nAdded = pairUp(oAdded, nAdded)
+		for _, p := range differ {
+			lines = append(lines, fmt.Sprintf("db %s: row differs: %s %s", t, p.same(), p.change(oldNew)))
+		}
+
+		for _, r := range oAdded {
 			lines = append(lines, fmt.Sprintf("db %s: row added only in old: %s", t, r))
 		}
-		for _, r := range subtract(n.Added, o.Added) {
+		for _, r := range nAdded {
 			lines = append(lines, fmt.Sprintf("db %s: row added only in new: %s", t, r))
 		}
-		for _, r := range subtract(o.Removed, n.Removed) {
+		for _, r := range oRemoved {
 			lines = append(lines, fmt.Sprintf("db %s: row removed only in old: %s", t, r))
 		}
-		for _, r := range subtract(n.Removed, o.Removed) {
+		for _, r := range nRemoved {
 			lines = append(lines, fmt.Sprintf("db %s: row removed only in new: %s", t, r))
 		}
 	}
 	return lines
+}
+
+// pair is two forms of one row: a before and an after, or one side's and
+// the other's.
+type pair struct{ a, b Row }
+
+// same renders the columns both forms share, as the row's identity.
+func (p pair) same() string {
+	r := Row{}
+	for c, v := range p.a {
+		if p.b[c] == v {
+			r[c] = v
+		}
+	}
+	return r.String()
+}
+
+// change renders the columns that differ, each with show(a's value, b's).
+func (p pair) change(show func(a, b string) string) string {
+	var cols []string
+	for c, v := range p.a {
+		if p.b[c] != v {
+			cols = append(cols, c)
+		}
+	}
+	sort.Strings(cols)
+	parts := make([]string, len(cols))
+	for i, c := range cols {
+		parts[i] = c + ": " + show(quote(p.a[c]), quote(p.b[c]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// pairUp pairs rows of a with rows of b that look like one row in two
+// forms: the same columns, at most half of them different, and at least
+// one column with a value that is not null in common, so unrelated rows
+// are not taken for one. Each row of a takes its closest match in b. It
+// returns the pairs and the rows left unpaired.
+func pairUp(a, b []Row) (pairs []pair, restA, restB []Row) {
+	used := make([]bool, len(b))
+	for _, ra := range a {
+		best, bestDiff := -1, 0
+		for j, rb := range b {
+			if used[j] || len(ra) != len(rb) {
+				continue
+			}
+			diff, shared := 0, false
+			for c, v := range ra {
+				w, ok := rb[c]
+				switch {
+				case !ok:
+					diff = len(ra) + 1
+				case w != v:
+					diff++
+				case v != Null:
+					shared = true
+				}
+			}
+			if !shared || diff == 0 || diff*2 > len(ra) {
+				continue
+			}
+			if best < 0 || diff < bestDiff {
+				best, bestDiff = j, diff
+			}
+		}
+		if best < 0 {
+			restA = append(restA, ra)
+			continue
+		}
+		used[best] = true
+		pairs = append(pairs, pair{ra, b[best]})
+	}
+	for j, rb := range b {
+		if !used[j] {
+			restB = append(restB, rb)
+		}
+	}
+	return pairs, restA, restB
+}
+
+// fromTo shows one side's update; oldNew the two sides' values, as JSON
+// differences show them.
+func fromTo(a, b string) string { return "from " + a + " to " + b }
+func oldNew(a, b string) string { return "old " + a + ", new " + b }
+
+// quote renders a value as a row shows it: null, or a quoted string.
+func quote(v string) string {
+	if v == Null {
+		return "null"
+	}
+	return strconv.Quote(v)
 }
 
 // String renders a row as {col: "value", ...} with sorted columns. It is also
@@ -203,13 +317,7 @@ func (r Row) String() string {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		v := r[c]
-		if v == Null {
-			v = "null"
-		} else {
-			v = strconv.Quote(v)
-		}
-		b.WriteString(c + ": " + v)
+		b.WriteString(c + ": " + quote(r[c]))
 	}
 	b.WriteByte('}')
 	return b.String()

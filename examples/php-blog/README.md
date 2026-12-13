@@ -43,7 +43,7 @@ Start the Go app with `PARITY_DEMO_BUGS=1`. That turns on three porting mistakes
 | --- | --- | --- |
 | The API lists posts newest first | `GET /api/posts` | `json $.data[0].title: old "First post", new "Second post"` |
 | Creating a post redirects to `/posts?created=1` | `POST /posts` | `location: old "/posts", new "/posts?created=1"` |
-| Logging in marks the email as verified | `POST /login` | `db users: row added only in new: {... email_verified_at: "2026-..."}` |
+| Logging in marks the email as verified | `POST /login` | `db users: row changed only in new: {email: "admin@example.com", name: "Admin"} email_verified_at: from null to "2026-..."` |
 
 `parity run` then exits with code 1.
 

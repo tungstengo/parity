@@ -95,7 +95,7 @@ Each side gets its own cookie jar, so logins and CSRF tokens are kept apart. `po
 | --- | --- |
 | Status | Exactly |
 | Redirects | `Location`: a redirect to the app's own host is compared as a path, query parameters in sorted order |
-| JSON | Structurally, field by field, minus `ignore.json`; array order matters |
+| JSON | Structurally, field by field, minus `ignore.json`; array order matters, and an array that holds the same items in another order is one line naming the new order |
 | Inertia | Component name and props, read from `X-Inertia` answers or from the HTML (`data-page` in Inertia v1/v2, the JSON script of v3). A 409 version mismatch is followed like a browser would |
 | Headers | Only those in `compare_headers`; `content-type` ignoring case and spaces |
 | Database | The rows each step added and removed in `track_tables`, per side, as multisets. An update one side made shows as one line, `row changed only in new: {…} col: from X to Y`; a row both sides wrote with different values as `row differs: {…} col: old X, new Y`; an update that only touched ignored columns disappears. Two forms count as one row when they have the same columns, share a non-null value and differ in at most half of them. Values are normalised: booleans to `1`/`0`, times to UTC |

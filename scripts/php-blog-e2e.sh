@@ -101,7 +101,7 @@ if [ "$code" -ne 1 ]; then
 	echo "parity exited $code with the demo bugs on, want 1" >&2
 	exit 1
 fi
-for want in 'old "First post", new "Second post"' 'new "/posts?created=1"' 'email_verified_at'; do
+for want in '$.data: same items in a different order' 'new "/posts?created=1"' 'email_verified_at: from null to'; do
 	if ! grep -qF "$want" "$logs/bugs.txt"; then
 		echo "parity did not report: $want" >&2
 		exit 1

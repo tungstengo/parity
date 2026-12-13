@@ -24,7 +24,8 @@ func Decode(data []byte) (any, error) {
 
 // JSON compares two decoded documents and returns one line per difference,
 // in document order. Locations matching any path in ignore are skipped.
-// Array order matters.
+// Array order matters: an array holding the same items in another order is
+// one difference, naming the new order.
 func JSON(oldDoc, newDoc any, ignore []Path) []string {
 	c := comparer{ignore: ignore}
 	c.compare(nil, oldDoc, newDoc)
@@ -110,11 +111,74 @@ func (c *comparer) compareObjects(loc []step, a, b map[string]any) {
 func (c *comparer) compareArrays(loc []step, a, b []any) {
 	if len(a) != len(b) {
 		c.add(loc, "old %d items, new %d items", len(a), len(b))
+	} else if order := c.reordered(loc, a, b); order != nil {
+		// The same items in another order: one line, not one per field of
+		// every item that moved.
+		c.add(loc, "same items in a different order (new order, by old position: %s)", positions(order))
+		return
 	}
 
 	for i := range min(len(a), len(b)) {
 		c.compare(append(loc[:len(loc):len(loc)], step{index: i}), a[i], b[i])
 	}
+}
+
+// maxReorder caps the arrays checked for a reordering: the check compares
+// every item with every other.
+const maxReorder = 200
+
+// reordered returns, when b holds exactly a's items in another order, the
+// old position of each of b's items; else nil. Items are compared as the
+// rest of the document is, ignored paths left out.
+func (c *comparer) reordered(loc []step, a, b []any) []int {
+	if len(a) < 2 || len(a) > maxReorder {
+		return nil
+	}
+	used := make([]bool, len(a))
+	order := make([]int, len(b))
+	moved := false
+	for j, bv := range b {
+		found := -1
+		for i, av := range a {
+			if !used[i] && c.equal(append(loc[:len(loc):len(loc)], step{index: j}), av, bv) {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			return nil
+		}
+		used[found] = true
+		order[j] = found
+		moved = moved || found != j
+	}
+	if !moved {
+		return nil
+	}
+	return order
+}
+
+// equal reports whether two values have no difference at loc.
+func (c *comparer) equal(loc []step, a, b any) bool {
+	sub := comparer{ignore: c.ignore}
+	sub.compare(loc, a, b)
+	return len(sub.diffs) == 0
+}
+
+// positions renders an order as "1, 0, 2", the first 10 of a long one.
+func positions(order []int) string {
+	var buf bytes.Buffer
+	for i, p := range order {
+		if i == 10 {
+			fmt.Fprintf(&buf, ", … %d more", len(order)-10)
+			break
+		}
+		if i > 0 {
+			buf.WriteString(", ")
+		}
+		fmt.Fprint(&buf, p)
+	}
+	return buf.String()
 }
 
 func scalarEqual(a, b any) bool {

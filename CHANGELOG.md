@@ -4,6 +4,8 @@ parity follows [semantic versioning](https://semver.org). Until 1.0 a minor rele
 
 ## Unreleased
 
+## v0.1.0 (2026-12-18)
+
 First public release.
 
 - `parity run` compares status codes, redirects, headers, JSON field by field, Inertia props and database changes between two apps, with scenario files in YAML, app resets, HTML and JUnit reports and a non-zero exit code on differences.

@@ -76,7 +76,7 @@ jobs:
         env:
           PARITY_TEST_MYSQL: mysql://root:secret@127.0.0.1:3306/parity
           PARITY_TEST_POSTGRES: postgres://postgres:secret@127.0.0.1:5432/parity?sslmode=disable
-        run: go test -run TestLiveDatabases -v ./dbsnap
+        run: go test -run 'TestLiveDatabases|TestTheSameRowEverywhere' -v ./dbsnap
 
   php-blog-e2e:
     name: End to end (php-blog)

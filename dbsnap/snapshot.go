@@ -2,6 +2,7 @@ package dbsnap
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -45,6 +46,14 @@ func (db *DB) readTable(ctx context.Context, table string) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A column's type decides how some values print: a decimal's trailing
+	// zeros are the database's, not the data's.
+	kinds := make([]string, len(cols))
+	if types, err := rows.ColumnTypes(); err == nil {
+		for i, ct := range types {
+			kinds[i] = strings.ToUpper(ct.DatabaseTypeName())
+		}
+	}
 
 	var out []Row
 	for rows.Next() {
@@ -59,7 +68,7 @@ func (db *DB) readTable(ctx context.Context, table string) ([]Row, error) {
 
 		row := make(Row, len(cols))
 		for i, c := range cols {
-			row[c] = normalize(values[i])
+			row[c] = normalizeAs(values[i], kinds[i])
 		}
 		out = append(out, row)
 	}
@@ -79,6 +88,35 @@ func (db *DB) quote(table string) string {
 		parts[i] = q + p + q
 	}
 	return strings.Join(parts, ".")
+}
+
+// normalizeAs normalizes a value of a column of the given database type.
+// A DECIMAL or NUMERIC prints without trailing zeros, as SQLite, which has
+// no such type, keeps it: 12.50 on MySQL or PostgreSQL is 12.5 there.
+func normalizeAs(v any, kind string) string {
+	s := normalize(v)
+	if s != Null && (strings.HasPrefix(kind, "DECIMAL") || strings.HasPrefix(kind, "NUMERIC")) {
+		return trimDecimal(s)
+	}
+	return s
+}
+
+// trimDecimal drops the trailing zeros of a decimal number's fraction:
+// "12.50" is "12.5", "12.00" is "12", "-0.0" is "0". Anything else is
+// returned as it is.
+func trimDecimal(s string) string {
+	dot := strings.IndexByte(s, '.')
+	if dot < 0 || strings.ContainsAny(s, "eE") {
+		return s
+	}
+	if _, err := strconv.ParseFloat(s, 64); err != nil {
+		return s
+	}
+	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	if s == "-0" || s == "" || s == "-" {
+		return "0"
+	}
+	return s
 }
 
 func normalize(v any) string {
@@ -124,6 +162,9 @@ var timestampLayouts = []string{
 // from one database equals 2026-01-01T10:00:00Z from another. Other text
 // is returned unchanged.
 func normalizeText(s string) string {
+	if j, ok := normalizeJSON(s); ok {
+		return j
+	}
 	if len(s) < len("2006-01-02 15:04:05") || len(s) > 40 || s[4] != '-' || s[7] != '-' {
 		return s
 	}
@@ -385,4 +426,28 @@ func Lines(changes map[string]Changes) []string {
 		}
 	}
 	return lines
+}
+
+// normalizeJSON rewrites a JSON object or array in one form: keys in
+// order, no spaces, numbers as they were written. MySQL's JSON and
+// PostgreSQL's JSONB print it their own way, and SQLite keeps it as the app
+// wrote it, so the same data would otherwise differ.
+func normalizeJSON(s string) (string, bool) {
+	t := strings.TrimSpace(s)
+	if len(t) < 2 || (t[0] != '{' || t[len(t)-1] != '}') && (t[0] != '[' || t[len(t)-1] != ']') {
+		return "", false
+	}
+	dec := json.NewDecoder(strings.NewReader(t))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil || dec.More() {
+		return "", false
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "", false
+	}
+	return strings.TrimSuffix(b.String(), "\n"), true
 }

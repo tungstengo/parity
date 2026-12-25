@@ -38,12 +38,20 @@ func Explain(w io.Writer, in ExplainInput, markdown bool) error {
 	}
 	sr := steps[len(steps)-1]
 
+	// Masked as a whole, so a secret is hidden wherever it stands: the form,
+	// an address, a body, a row or a difference.
+	var page strings.Builder
 	if markdown {
-		writeMarkdown(w, in, sr)
+		writeMarkdown(&page, in, sr)
 	} else {
-		writePlain(w, in, sr)
+		writePlain(&page, in, sr)
 	}
-	return nil
+	masked := maskSecrets(page.String())
+	if masked != page.String() {
+		masked += "\nPasswords, tokens and keys are shown as ***. The rest is as the apps answered: read it before you post it.\n"
+	}
+	_, err := io.WriteString(w, masked)
+	return err
 }
 
 func writePlain(w io.Writer, in ExplainInput, sr runner.StepResult) {
@@ -61,6 +69,9 @@ func writePlain(w io.Writer, in ExplainInput, sr runner.StepResult) {
 		for _, d := range sr.Diffs {
 			fmt.Fprintf(w, "  %s\n", d)
 		}
+	}
+	for _, n := range sr.Notes {
+		fmt.Fprintf(w, "Note: %s\n", n)
 	}
 
 	for _, side := range []struct {
@@ -113,6 +124,9 @@ func writeMarkdown(w io.Writer, in ExplainInput, sr runner.StepResult) {
 			fmt.Fprintf(w, "- `%s`\n", strings.ReplaceAll(d, "`", "'"))
 		}
 		fmt.Fprintln(w)
+	}
+	for _, n := range sr.Notes {
+		fmt.Fprintf(w, "Note: %s.\n\n", n)
 	}
 
 	for _, side := range []struct {
@@ -191,9 +205,6 @@ func formText(form map[string]string) string {
 	parts := make([]string, len(keys))
 	for i, k := range keys {
 		v := form[k]
-		if strings.Contains(strings.ToLower(k), "password") {
-			v = "***"
-		}
 		parts[i] = fmt.Sprintf("%s=%q", k, v)
 	}
 	return strings.Join(parts, " ")

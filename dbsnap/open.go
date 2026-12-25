@@ -5,8 +5,11 @@ package dbsnap
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -41,6 +44,14 @@ func Open(ctx context.Context, rawURL, baseDir string) (*DB, error) {
 	driver, dsn, d, err := parseURL(rawURL, baseDir)
 	if err != nil {
 		return nil, err
+	}
+
+	// SQLite makes the file it is asked for, and a wrong path would read as
+	// a database without tables.
+	if path, _, _ := strings.Cut(dsn, "?"); d == dialectSQLite {
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("there is no SQLite database at %s", path)
+		}
 	}
 
 	conn, err := sql.Open(driver, dsn)

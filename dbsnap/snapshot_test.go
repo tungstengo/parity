@@ -206,3 +206,16 @@ func TestCompareChangedRows(t *testing.T) {
 		t.Fatalf("unrelated rows were paired: %q", got)
 	}
 }
+
+// SQLite makes a file that is not there, and a wrong path then read as "no
+// such table".
+func TestOpenDoesNotMakeADatabase(t *testing.T) {
+	dir := t.TempDir()
+	_, err := Open(context.Background(), "sqlite:nowhere.sqlite", dir)
+	if err == nil || !strings.Contains(err.Error(), "there is no SQLite database at "+filepath.Join(dir, "nowhere.sqlite")) {
+		t.Errorf("err = %v, want the path that has no database", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
+		t.Errorf("left %q behind", left)
+	}
+}

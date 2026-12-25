@@ -94,6 +94,11 @@ func (db *DB) quote(table string) string {
 // A DECIMAL or NUMERIC prints without trailing zeros, as SQLite, which has
 // no such type, keeps it: 12.50 on MySQL or PostgreSQL is 12.5 there.
 func normalizeAs(v any, kind string) string {
+	// PostgreSQL's driver widens a REAL to 64 bits, digits it never had
+	// included.
+	if f, ok := v.(float64); ok && kind == "FLOAT4" {
+		v = float32(f)
+	}
 	s := normalize(v)
 	if s != Null && (strings.HasPrefix(kind, "DECIMAL") || strings.HasPrefix(kind, "NUMERIC")) {
 		return trimDecimal(s)
@@ -135,16 +140,24 @@ func normalize(v any) string {
 		return "0"
 	case int64:
 		return strconv.FormatInt(t, 10)
+	case float32:
+		return floatText(float64(t), 32)
 	case float64:
-		if t == math.Trunc(t) && math.Abs(t) < 1e15 {
-			return strconv.FormatInt(int64(t), 10)
-		}
-		return strconv.FormatFloat(t, 'g', -1, 64)
+		return floatText(t, 64)
 	case time.Time:
 		return t.UTC().Format(time.RFC3339Nano)
 	default:
 		return fmt.Sprint(t)
 	}
+}
+
+// floatText prints a number of the given bits: a whole one without an
+// exponent, any other in the fewest digits that read back the same.
+func floatText(f float64, bits int) string {
+	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
+		return strconv.FormatInt(int64(f), 10)
+	}
+	return strconv.FormatFloat(f, 'g', -1, bits)
 }
 
 // timestampLayouts are how databases print timestamps as text: SQLite keeps

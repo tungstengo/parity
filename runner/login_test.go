@@ -191,6 +191,8 @@ func TestNormalizeLocation(t *testing.T) {
 		"http://127.0.0.1:8000/dashboard":        "/dashboard",
 		"/search?q=go&page=2":                    "/search?page=2&q=go",
 		"edit":                                   "/posts/edit",
+		"/posts?b=1#last":                        "/posts?b=1#last",
+		"https://127.0.0.1:8000/dashboard":       "https://(this app)/dashboard",
 		"https://accounts.example.com/x?b=1&a=2": "https://accounts.example.com/x?a=2&b=1",
 	}
 	for in, want := range tests {

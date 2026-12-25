@@ -75,6 +75,7 @@ func diffKind(line string) string {
 		{"body:", "body"},
 		{"json ", "json"},
 		{"inertia ", "inertia"},
+		{"text ", "text"},
 		{"db ", "db"},
 	} {
 		if strings.HasPrefix(line, k.prefix) {

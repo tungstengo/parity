@@ -61,13 +61,41 @@ func decodePage(data []byte) map[string]any {
 }
 
 // comparablePage keeps the parts of a page object that describe what the
-// user sees: the component and its props. Asset version, URL and Inertia
-// bookkeeping keys differ between implementations without meaning anything.
+// user sees: the component, its props, the messages flashed onto it and
+// which props the page loads after it shows. Asset version, URL and Inertia's
+// other bookkeeping differ between implementations without meaning anything.
 func comparablePage(page map[string]any) map[string]any {
 	return map[string]any{
-		"component": page["component"],
-		"props":     page["props"],
+		"component":     page["component"],
+		"props":         page["props"],
+		"flash":         orEmpty(page["flash"]),
+		"deferredProps": deferred(page["deferredProps"]),
 	}
+}
+
+// orEmpty makes no value, and PHP's empty array, an empty object, so a page
+// that leaves the key out equals one that has nothing in it.
+func orEmpty(v any) any {
+	if list, ok := v.([]any); v == nil || ok && len(list) == 0 {
+		return map[string]any{}
+	}
+	return v
+}
+
+// deferred names the deferred props of a page, {"group": ["prop"]}. The
+// group only says which of them share a request.
+func deferred(v any) map[string]any {
+	out := map[string]any{}
+	groups, _ := v.(map[string]any)
+	for _, names := range groups {
+		list, _ := names.([]any)
+		for _, name := range list {
+			if s, ok := name.(string); ok {
+				out[s] = true
+			}
+		}
+	}
+	return out
 }
 
 func attrValue(n *html.Node, name string) (string, bool) {

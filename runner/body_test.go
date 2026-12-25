@@ -7,6 +7,7 @@ import (
 	"html"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -163,7 +164,7 @@ func TestBodyKindMismatch(t *testing.T) {
 
 	res := runBody(t, oldApp, newApp, nil, scenario.Step{Get: "/posts"})
 
-	if d := res.Steps[0].Diffs; len(d) != 1 || d[0] != "body: old Inertia page, new other" {
+	if d := res.Steps[0].Diffs; len(d) != 1 || d[0] != "body: old Inertia page, new HTML" {
 		t.Fatalf("diffs = %q", d)
 	}
 }
@@ -247,5 +248,108 @@ func TestBodyOverTheCapIsAnError(t *testing.T) {
 
 	if !res.Errored() || res.Steps[0].Err == nil || !strings.Contains(res.Steps[0].Err.Error(), "more than 10 MiB") {
 		t.Fatalf("result = %+v", res.Steps[0])
+	}
+}
+
+// answer is one app's answer to any request.
+type answer struct {
+	status     int
+	kind, body string
+	location   string
+}
+
+func (a answer) serve(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.kind != "" {
+			w.Header().Set("Content-Type", a.kind)
+		}
+		if a.location != "" {
+			w.Header().Set("Location", a.location)
+		}
+		w.WriteHeader(max(a.status, 200))
+		fmt.Fprint(w, a.body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func inertiaHTML(extra string) answer {
+	return answer{kind: "text/html", body: `<script data-page="app" type="application/json">{"component":"Posts","props":{"n":1}` + extra + `}</script>`}
+}
+
+// Answers that differ, or that prove nothing, must not pass as the same, and
+// what is not compared is said.
+func TestWhatPassedAsTheSame(t *testing.T) {
+	csv := func(body string) answer { return answer{kind: "text/csv", body: body} }
+	expect500 := &scenario.Expect{Status: 500}
+	for _, c := range []struct {
+		name     string
+		old, new answer
+		step     scenario.Step
+		diffs    []string
+		notes    []string
+	}{
+		{"a flash message missing", inertiaHTML(`,"flash":{"toast":"Saved"}`), inertiaHTML(``), scenario.Step{Get: "/"},
+			[]string{`inertia $.flash.toast: missing in new (old "Saved")`}, nil},
+		{"PHP's empty flash", inertiaHTML(`,"flash":[]`), inertiaHTML(``), scenario.Step{Get: "/"}, nil, nil},
+		{"a deferred prop missing", inertiaHTML(`,"deferredProps":{"default":["stats","feed"]}`), inertiaHTML(`,"deferredProps":{"slow":["feed"]}`), scenario.Step{Get: "/"},
+			[]string{`inertia $.deferredProps.stats: missing in new (old true)`}, nil},
+		{"a CSV download", csv("id,total\n1,10\n"), csv("id,total\n1,11\n"), scenario.Step{Get: "/"},
+			[]string{`text line 2: old "1,10", new "1,11"`}, nil},
+		{"a page that became a text", answer{kind: "text/html", body: "<p>x</p>"}, answer{kind: "text/plain", body: "x"}, scenario.Step{Get: "/"},
+			[]string{"body: old HTML, new text"}, nil},
+		{"the same text under another type", answer{kind: "text/html", body: "OK"}, answer{kind: "text/plain", body: "OK"}, scenario.Step{Get: "/"}, nil, nil},
+		{"the same broken JSON", answer{kind: "application/json", body: "{"}, answer{kind: "application/json", body: "{"}, scenario.Step{Get: "/"}, nil, nil},
+		{"a page that became empty", answer{kind: "text/html", body: "<p>x</p>"}, answer{kind: "text/html"}, scenario.Step{Get: "/"},
+			[]string{"body: old HTML, new no body"}, nil},
+		{"JSON with more after it", answer{kind: "application/json", body: `{"a":1}`}, answer{kind: "application/json", body: `{"a":1}{"b`}, scenario.Step{Get: "/"},
+			[]string{"body: old JSON, new JSON that does not parse"}, nil},
+		{"both broken", answer{status: 500}, answer{status: 500}, scenario.Step{Get: "/"},
+			[]string{"status: both apps answer 500, which checks nothing; if it is meant, add expect: {status: 500}"}, nil},
+		{"both broken, and meant", answer{status: 500}, answer{status: 500}, scenario.Step{Get: "/", Expect: expect500}, nil, nil},
+		{"a fragment lost", answer{status: 302, location: "/posts#comments"}, answer{status: 302, location: "/posts"}, scenario.Step{Get: "/"},
+			[]string{`location: old "/posts#comments", new "/posts"`}, nil},
+		{"HTML is said not to be compared", answer{kind: "text/html", body: "<p>x</p>"}, answer{kind: "text/html", body: "<p>y</p>"}, scenario.Step{Get: "/"},
+			nil, []string{"the HTML is not compared"}},
+		{"the same HTML needs no word", answer{kind: "text/html", body: "<p>x</p>"}, answer{kind: "text/html", body: "<p>x</p>"}, scenario.Step{Get: "/"}, nil, nil},
+		{"two files", answer{kind: "application/pdf", body: "%PDF 1"}, answer{kind: "application/pdf", body: "%PDF 12"}, scenario.Step{Get: "/"},
+			nil, []string{"the files differ (old 6 bytes, new 7), which parity does not look into"}},
+		{"a redirect's own page", answer{status: 302, location: "/x", kind: "text/html", body: "<p>Redirecting</p>"}, answer{status: 302, location: "/x"}, scenario.Step{Get: "/"}, nil, nil},
+		// The pages of a refused form say nothing more than their statuses.
+		{"a form with no page before it", answer{status: 419, kind: "text/html", body: "<p>Expired</p>"}, answer{status: 403, kind: "text/plain", body: "no"}, scenario.Step{Post: "/login"},
+			[]string{"status: old 419, new 403"}, []string{"the form was sent without a CSRF token: put a get step before it, as a browser opens the form's page first"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := runBody(t, c.old.serve(t), c.new.serve(t), nil, c.step).Steps[0]
+			if s.Err != nil || strings.Join(s.Diffs, "\n") != strings.Join(c.diffs, "\n") || strings.Join(s.Notes, "\n") != strings.Join(c.notes, "\n") {
+				t.Errorf("err %v\ndiffs %q\nwant  %q\nnotes %q\nwant  %q", s.Err, s.Diffs, c.diffs, s.Notes, c.notes)
+			}
+		})
+	}
+}
+
+// A path reaches the app as the scenario writes it.
+func TestThePathIsSentAsWritten(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.EscapedPath()+"?"+r.URL.RawQuery)
+	}))
+	t.Cleanup(srv.Close)
+	runBody(t, srv, srv, nil, scenario.Step{Get: "/files/a%2Fb?q=%2F"}, scenario.Step{Get: "posts/caf%C3%A9 1"})
+	if want := "/files/a%2Fb?q=%2F /files/a%2Fb?q=%2F /posts/caf%C3%A9%201? /posts/caf%C3%A9%201?"; strings.Join(got, " ") != want {
+		t.Errorf("sent %q, want %q", strings.Join(got, " "), want)
+	}
+}
+
+func TestTextLessWhatIsIgnored(t *testing.T) {
+	csv := func(at, total string) *httptest.Server {
+		return answer{kind: "text/csv", body: "exported " + at + "\n1," + total + "\n"}.serve(t)
+	}
+	cfg := cfgFor(csv("10:00:01", "10"), csv("10:00:02", "11"))
+	cfg.IgnoreText = []*regexp.Regexp{regexp.MustCompile(`\d\d:\d\d:\d\d`)}
+	res := runWith(cfg, scenario.Step{Get: "/export.csv"})
+	if d := res.Steps[0].Diffs; len(d) != 1 || d[0] != `text line 2: old "1,10", new "1,11"` {
+		t.Errorf("diffs = %q, want the total alone", d)
 	}
 }

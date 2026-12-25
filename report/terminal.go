@@ -38,12 +38,16 @@ func Terminal(w io.Writer, results []runner.Result) {
 			steps++
 			if s.Passed() {
 				fmt.Fprintf(w, "  ok    %d. %s %s  [%d]\n", s.Number, s.Method, s.Path, s.NewStatus)
+				notes(w, s)
 				continue
 			}
 
 			if s.Err != nil {
 				fmt.Fprintf(w, "  error %d. %s %s\n", s.Number, s.Method, s.Path)
 				fmt.Fprintf(w, "        %v\n", s.Err)
+				if left := len(res.Scenario.Steps) - s.Number; left > 0 {
+					fmt.Fprintf(w, "        %s after it not run\n", plural(left, "step", "steps"))
+				}
 				continue
 			}
 			failedSteps++
@@ -51,9 +55,16 @@ func Terminal(w io.Writer, results []runner.Result) {
 			for _, d := range s.Diffs {
 				fmt.Fprintf(w, "        %s\n", d)
 			}
+			notes(w, s)
 		}
 	}
 
 	fmt.Fprintf(w, "\n%s, %d failed; %s, %d with differences\n",
 		plural(len(results), "scenario", "scenarios"), failedScenarios, plural(steps, "step", "steps"), failedSteps)
+}
+
+func notes(w io.Writer, s runner.StepResult) {
+	for _, n := range s.Notes {
+		fmt.Fprintf(w, "        note: %s\n", n)
+	}
 }

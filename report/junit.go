@@ -42,6 +42,7 @@ func JUnit(w io.Writer, results []runner.Result) error {
 					Text:    strings.Join(s.Diffs, "\n"),
 				}
 			}
+			c.Output = strings.Join(s.Notes, "\n")
 			suite.Cases = append(suite.Cases, c)
 			suite.Time += s.Took.Seconds()
 		}
@@ -121,6 +122,7 @@ type junitCase struct {
 	Time    string        `xml:"time,attr,omitempty"`
 	Failure *junitProblem `xml:"failure,omitempty"`
 	Error   *junitProblem `xml:"error,omitempty"`
+	Output  string        `xml:"system-out,omitempty"`
 }
 
 type junitProblem struct {

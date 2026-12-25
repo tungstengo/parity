@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tungstengo/parity/diff"
 	"github.com/tungstengo/parity/scenario"
@@ -30,9 +32,13 @@ type session struct {
 
 // Body kinds, as reported when the two sides answer with different kinds.
 const (
-	kindPage  = "Inertia page"
-	kindJSON  = "JSON"
-	kindOther = "other"
+	kindPage    = "Inertia page"
+	kindJSON    = "JSON"
+	kindBadJSON = "JSON that does not parse"
+	kindHTML    = "HTML"
+	kindText    = "text"
+	kindFile    = "a file"
+	kindNone    = "no body"
 )
 
 // response holds the parts of an HTTP response that are compared.
@@ -40,6 +46,10 @@ type response struct {
 	status   int
 	location string
 	header   http.Header
+
+	// noToken marks a form sent without a CSRF token: no answer before it
+	// had set the cookie the token is in.
+	noToken bool
 
 	kind string
 	raw  []byte         // the body as received
@@ -125,9 +135,10 @@ func (s *session) send(ctx context.Context, method string, target *url.URL, form
 		}
 	}
 
+	token := ""
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		if token := s.csrfToken(target); token != "" {
+		if token = s.csrfToken(target); token != "" {
 			req.Header.Set(s.csrf.Header, token)
 		}
 	}
@@ -150,6 +161,7 @@ func (s *session) send(ctx context.Context, method string, target *url.URL, form
 		status:   resp.StatusCode,
 		location: s.normalizeLocation(target, resp.Header.Get("Location")),
 		header:   resp.Header,
+		noToken:  method == http.MethodPost && token == "",
 		raw:      data,
 	}
 	s.readBody(&out, resp.Header, data)
@@ -159,8 +171,8 @@ func (s *session) send(ctx context.Context, method string, target *url.URL, form
 
 // readBody classifies the body and decodes the parts that are compared.
 func (s *session) readBody(out *response, h http.Header, data []byte) {
-	out.kind = kindOther
 	mediaType, _, _ := mime.ParseMediaType(h.Get("Content-Type"))
+	out.kind = kindOf(mediaType, data)
 
 	if h.Get("X-Inertia") == "true" || mediaType == "text/html" {
 		page := decodePage(data)
@@ -174,11 +186,27 @@ func (s *session) readBody(out *response, h http.Header, data []byte) {
 		}
 	}
 
-	if mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") {
+	if out.kind == kindBadJSON {
 		if v, err := diff.Decode(data); err == nil {
 			out.kind, out.json = kindJSON, v
 		}
 	}
+}
+
+// kindOf tells bodies apart by their type and, where that says little, by
+// what is in them. JSON counts as bad until it is parsed.
+func kindOf(mediaType string, data []byte) string {
+	switch {
+	case len(bytes.TrimSpace(data)) == 0:
+		return kindNone
+	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json"):
+		return kindBadJSON
+	case mediaType == "text/html" || mediaType == "application/xhtml+xml":
+		return kindHTML
+	case mediaType != "application/pdf" && utf8.Valid(data) && !bytes.ContainsRune(data, 0):
+		return kindText
+	}
+	return kindFile
 }
 
 func versionOf(page map[string]any) string {
@@ -203,6 +231,8 @@ func (s *session) resolve(path string) (*url.URL, error) {
 
 	u := *s.base
 	u.Path = strings.TrimRight(s.base.Path, "/") + "/" + strings.TrimLeft(ref.Path, "/")
+	// As the scenario writes it: %2F is not a slash.
+	u.RawPath = strings.TrimRight(s.base.EscapedPath(), "/") + "/" + strings.TrimLeft(ref.EscapedPath(), "/")
 	u.RawQuery = ref.RawQuery
 	return &u, nil
 }
@@ -224,7 +254,8 @@ func (s *session) csrfToken(target *url.URL) string {
 
 // normalizeLocation makes a Location header comparable across the two apps:
 // a redirect to the app's own host becomes a path, and query parameters are
-// sorted. Redirects to other hosts are kept whole.
+// sorted. One that moves between http and https keeps saying so, and a
+// fragment stays. Redirects to other hosts are kept whole.
 func (s *session) normalizeLocation(request *url.URL, location string) string {
 	if location == "" {
 		return ""
@@ -248,6 +279,12 @@ func (s *session) normalizeLocation(request *url.URL, location string) string {
 	}
 	if query != "" {
 		out += "?" + query
+	}
+	if u.Fragment != "" {
+		out += "#" + u.EscapedFragment()
+	}
+	if u.Scheme != s.base.Scheme {
+		out = u.Scheme + "://(this app)" + out
 	}
 	return out
 }

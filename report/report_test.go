@@ -141,3 +141,25 @@ func TestDiffKind(t *testing.T) {
 		}
 	}
 }
+
+func TestNotesAndStepsLeftOut(t *testing.T) {
+	note := "the HTML is not compared"
+	results := []runner.Result{{
+		Scenario: &scenario.Scenario{Name: "Pages", File: "p.yaml", Steps: make([]scenario.Step, 5)},
+		Steps: []runner.StepResult{
+			{Number: 1, Method: "GET", Path: "/", OldStatus: 200, NewStatus: 200, Notes: []string{note}},
+			{Number: 2, Method: "GET", Path: "/x", Err: errors.New("new: connection refused")},
+		},
+	}}
+	var terminal, junit, page bytes.Buffer
+	Terminal(&terminal, results)
+	if want := "  ok    1. GET /  [200]\n        note: " + note + "\n  error 2. GET /x\n        new: connection refused\n        3 steps after it not run\n"; !strings.Contains(terminal.String(), want) {
+		t.Errorf("the terminal has no\n%s\nin\n%s", want, &terminal)
+	}
+	if err := JUnit(&junit, results); err != nil || !strings.Contains(junit.String(), "<system-out>"+note+"</system-out>") {
+		t.Errorf("JUnit (%v) lacks the note:\n%s", err, &junit)
+	}
+	if err := HTML(&page, Meta{}, results); err != nil || !strings.Contains(page.String(), "Note: "+note) {
+		t.Errorf("the HTML report (%v) lacks the note", err)
+	}
+}

@@ -3,9 +3,11 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -79,7 +81,6 @@ type Result struct {
 	ResetTook time.Duration
 }
 
-// Failed reports whether setup failed or any step differed or errored.
 // Errored reports whether parity could not finish the scenario: a reset,
 // a database or a request that failed, such as an app that does not
 // answer. That is not a difference between the apps, and the run exits 2.
@@ -95,6 +96,7 @@ func (r Result) Errored() bool {
 	return false
 }
 
+// Failed reports whether setup failed or any step differed or errored.
 func (r Result) Failed() bool {
 	if r.Err != nil {
 		return true
@@ -117,6 +119,11 @@ type StepResult struct {
 	Diffs     []string
 	Err       error
 
+	// Notes say what a reader should know beside the differences: that the
+	// answers hold something parity does not compare, or what to change in
+	// the scenario. They do not fail the step.
+	Notes []string
+
 	// Took is how long the step took on both sides, snapshots included.
 	Took time.Duration
 
@@ -134,8 +141,8 @@ type Answer struct {
 	Status   int
 	Location string
 	Header   http.Header
-	// Kind is "inertia", "json" or "other"; Body is the page or JSON
-	// indented, or the raw body, cut at maxExplainBody bytes.
+	// Kind is what the body is, such as "JSON" or "HTML"; Body is the page
+	// or JSON indented, or the raw body, cut at maxExplainBody bytes.
 	Kind string
 	Body string
 	// DB lists the tracked rows the step removed ("- table {…}") and added
@@ -232,7 +239,7 @@ func (r *Runner) runStep(ctx context.Context, oldSide, newSide *session, n int, 
 	}
 
 	sr.OldStatus, sr.NewStatus = oldResp.status, newResp.status
-	sr.Diffs = compare(step, oldResp, newResp, r.cfg.IgnoreJSON, r.cfg.CompareHeaders)
+	sr.Diffs, sr.Notes = compare(step, oldResp, newResp, r.cfg)
 	if n == r.Explain {
 		sr.Detail = &Detail{Old: answerOf(oldResp), New: answerOf(newResp)}
 	}
@@ -288,25 +295,35 @@ func headerValue(h http.Header, name string) string {
 // differences, reported for one step.
 const maxDiffs = 20
 
-func compare(step scenario.Step, oldResp, newResp response, ignore []diff.Path, headers []string) []string {
-	var diffs []string
+func compare(step scenario.Step, oldResp, newResp response, cfg *scenario.Config) (diffs, notes []string) {
+	expected := step.Expect != nil && step.Expect.Status != 0
 
-	if oldResp.status != newResp.status {
-		diffs = append(diffs, fmt.Sprintf("status: old %d, new %d", oldResp.status, newResp.status))
+	switch status := oldResp.status; {
+	case status != newResp.status:
+		diffs = append(diffs, fmt.Sprintf("status: old %d, new %d", status, newResp.status))
+	case expected:
+	case status >= 500 || status == statusPageExpired:
+		// Two broken apps are alike, and prove nothing about the port.
+		diffs = append(diffs, fmt.Sprintf("status: both apps answer %d, which checks nothing; if it is meant, add expect: {status: %d}", status, status))
+	}
+	if refused := func(r response) bool {
+		return r.noToken && (r.status == statusPageExpired || r.status == http.StatusForbidden)
+	}; refused(oldResp) || refused(newResp) {
+		notes = append(notes, "the form was sent without a CSRF token: put a get step before it, as a browser opens the form's page first")
 	}
 
 	if oldResp.location != newResp.location {
 		diffs = append(diffs, fmt.Sprintf("location: old %q, new %q", oldResp.location, newResp.location))
 	}
 
-	for _, name := range headers {
+	for _, name := range cfg.CompareHeaders {
 		o, n := headerValue(oldResp.header, name), headerValue(newResp.header, name)
 		if o != n {
 			diffs = append(diffs, fmt.Sprintf("header %s: old %q, new %q", strings.ToLower(name), o, n))
 		}
 	}
 
-	if step.Expect != nil && step.Expect.Status != 0 {
+	if expected {
 		want := step.Expect.Status
 		if oldResp.status != want {
 			diffs = append(diffs, fmt.Sprintf("expect: old status %d, want %d", oldResp.status, want))
@@ -316,29 +333,60 @@ func compare(step scenario.Step, oldResp, newResp response, ignore []diff.Path, 
 		}
 	}
 
-	return append(diffs, compareBodies(oldResp, newResp, ignore)...)
+	bodyDiffs, bodyNote := compareBodies(oldResp, newResp, cfg)
+	if bodyNote != "" {
+		notes = append(notes, bodyNote)
+	}
+	return append(diffs, bodyDiffs...), notes
 }
 
-func compareBodies(oldResp, newResp response, ignore []diff.Path) []string {
-	var prefix string
-	var lines []string
+// statusPageExpired is what Laravel PHP answers to a form whose CSRF token
+// is missing or old.
+const statusPageExpired = 419
 
-	switch {
-	case oldResp.kind != newResp.kind:
-		return []string{fmt.Sprintf("body: old %s, new %s", oldResp.kind, newResp.kind)}
-	case oldResp.kind == kindPage:
+func compareBodies(oldResp, newResp response, cfg *scenario.Config) (lines []string, note string) {
+	var prefix string
+
+	// A browser shows no redirect's body, and the pages of two different
+	// statuses are bound to differ: of those only pages and JSON count.
+	unread := oldResp.status != newResp.status || isRedirect(oldResp.status)
+	data := func(kind string) bool { return kind == kindPage || kind == kindJSON || kind == kindBadJSON }
+
+	switch kind := oldResp.kind; {
+	case !data(kind) && !data(newResp.kind) && (unread || bytes.Equal(oldResp.raw, newResp.raw)):
+		return nil, "" // content-type itself is for compare_headers
+	case kind != newResp.kind:
+		return []string{fmt.Sprintf("body: old %s, new %s", kind, newResp.kind)}, ""
+	case kind == kindPage:
 		prefix = "inertia "
-		lines = diff.JSON(comparablePage(oldResp.page), comparablePage(newResp.page), ignore)
-	case oldResp.kind == kindJSON:
+		lines = diff.JSON(comparablePage(oldResp.page), comparablePage(newResp.page), cfg.IgnoreJSON)
+	case kind == kindJSON:
 		prefix = "json "
-		lines = diff.JSON(oldResp.json, newResp.json, ignore)
+		lines = diff.JSON(oldResp.json, newResp.json, cfg.IgnoreJSON)
+	case kind == kindHTML:
+		note = "the HTML is not compared"
+	case kind == kindFile:
+		note = fmt.Sprintf("the files differ (old %d bytes, new %d), which parity does not look into", len(oldResp.raw), len(newResp.raw))
+	default:
+		prefix = "text "
+		lines = diff.Text(without(cfg.IgnoreText, oldResp.raw), without(cfg.IgnoreText, newResp.raw))
 	}
 
 	for i := range lines {
 		lines[i] = prefix + lines[i]
 	}
-	return capped(lines, "body")
+	return capped(lines, "body"), note
 }
+
+// without returns text less what the patterns match.
+func without(patterns []*regexp.Regexp, text []byte) string {
+	for _, re := range patterns {
+		text = re.ReplaceAllLiteral(text, nil)
+	}
+	return string(text)
+}
+
+func isRedirect(status int) bool { return status >= 300 && status < 400 }
 
 // capped keeps the first maxDiffs lines and summarizes the rest.
 func capped(lines []string, what string) []string {

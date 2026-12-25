@@ -109,6 +109,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
         <ul class="diff">{{range .Diffs}}<li><span class="kind">{{kind .}}</span><code>{{.}}</code></li>{{end}}</ul>
       </td></tr>
       {{end}}
+      {{range .Notes}}<tr class="diffs"><td></td><td colspan="5"><p class="note" style="margin:0">Note: {{.}}</p></td></tr>{{end}}
     {{end}}
     </tbody>
   </table>

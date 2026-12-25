@@ -2,13 +2,17 @@
 package scenario
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/goccy/go-yaml"
 
@@ -33,6 +37,9 @@ type Config struct {
 	// IgnoreJSON is Ignore.JSON parsed.
 	IgnoreJSON []diff.Path `yaml:"-"`
 
+	// IgnoreText is Ignore.Text compiled.
+	IgnoreText []*regexp.Regexp `yaml:"-"`
+
 	// Dir is the directory of parity.yaml; relative SQLite paths resolve
 	// against it.
 	Dir string `yaml:"-"`
@@ -43,6 +50,10 @@ type Ignore struct {
 	// JSON holds JSONPath-style paths skipped in JSON bodies and Inertia
 	// page objects, e.g. "$..id" or "$.props.head".
 	JSON []string `yaml:"json"`
+
+	// Text holds regular expressions; what they match is left out of bodies
+	// that are text, such as a CSV or a sitemap.
+	Text []string `yaml:"text"`
 
 	// Columns are left out of database rows in every tracked table, e.g.
 	// "id" or "created_at".
@@ -159,7 +170,7 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	var cfg Config
-	if err := yaml.UnmarshalWithOptions(data, &cfg, yaml.Strict()); err != nil {
+	if err := decodeOne(data, &cfg); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 
@@ -170,12 +181,36 @@ func LoadConfig(path string) (*Config, error) {
 	if cfg.IgnoreJSON, err = diff.ParsePaths(cfg.Ignore.JSON); err != nil {
 		return nil, fmt.Errorf("%s: ignore.json: %w", path, err)
 	}
+	for _, expr := range cfg.Ignore.Text {
+		re, err := regexp.Compile(expr)
+		if err != nil {
+			return nil, fmt.Errorf("%s: ignore.text: %w", path, err)
+		}
+		cfg.IgnoreText = append(cfg.IgnoreText, re)
+	}
 
 	if cfg.Dir, err = filepath.Abs(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 
 	return &cfg, nil
+}
+
+// decodeOne reads the one YAML document of a file into out. A second one,
+// after a --- line, is an error: it would be left out with nothing said.
+func decodeOne(data []byte, out any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data), yaml.Strict())
+	if err := dec.Decode(out); err != nil && err != io.EOF {
+		return err
+	}
+	var more any
+	if err := dec.Decode(&more); err != nil && err != io.EOF {
+		return err
+	}
+	if more != nil {
+		return errors.New("holds more than one YAML document (a --- line); parity reads one a file, so give each a file of its own")
+	}
+	return nil
 }
 
 var tableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`)
@@ -223,7 +258,10 @@ func Load(path string) (*Scenario, error) {
 	}
 
 	var sc Scenario
-	if err := yaml.UnmarshalWithOptions(data, &sc, yaml.Strict()); err != nil {
+	if err := decodeOne(data, &sc); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := sc.formsAsWritten(data); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 
@@ -258,15 +296,30 @@ func (s *Scenario) validate() error {
 	return nil
 }
 
-// Discover returns the scenario files in dir, sorted by name.
+// Discover returns the scenario files in dir and the folders in it, sorted
+// by path. Files and folders whose name starts with a dot are left out, and
+// a dir that is not there has none.
 func Discover(dir string) ([]string, error) {
 	var files []string
-	for _, pattern := range []string{"*.yaml", "*.yml"} {
-		matches, err := filepath.Glob(filepath.Join(dir, pattern))
-		if err != nil {
-			return nil, err
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil && path == dir && errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			return err
+		case path != dir && strings.HasPrefix(entry.Name(), "."):
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
-		files = append(files, matches...)
+		if ext := filepath.Ext(path); !entry.IsDir() && (ext == ".yaml" || ext == ".yml") {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	sort.Strings(files)

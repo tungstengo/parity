@@ -38,7 +38,16 @@ func TestJSON(t *testing.T) {
 			[]string{`$: same items in a different order (new order, by old position: 2, 0, 1)`}},
 		{"not a reordering", `[1,2,3]`, `[2,1,4]`, nil,
 			[]string{`$[0]: old 1, new 2`, `$[1]: old 2, new 1`, `$[2]: old 3, new 4`}},
-		{"array length", `{"xs":[1,2,3]}`, `{"xs":[1,2]}`, nil, []string{`$.xs: old 3 items, new 2 items`}},
+		{"array length", `{"xs":[1,2,3]}`, `{"xs":[1,2]}`, nil,
+			[]string{`$.xs: old 3 items, new 2 items`, `$.xs[2]: missing in new (old 3)`}},
+		{"one item put in front", `[{"id":2,"t":"b"},{"id":3,"t":"c"}]`, `[{"id":1,"t":"a"},{"id":2,"t":"b"},{"id":3,"t":"c"}]`, nil,
+			[]string{`$: old 2 items, new 3 items`, `$[0]: only in new ({"id":1,"t":"a"})`}},
+		{"one gone, one changed", `[1,2,3,4]`, `[1,3,5]`, nil,
+			[]string{`$: old 4 items, new 3 items`, `$[1]: missing in new (old 2)`, `$[3]: old 4, new 5`}},
+		{"a page that moved on by one", `["a","b","c","d"]`, `["b","c","d","e"]`, nil,
+			[]string{`$[0]: missing in new (old "a")`, `$[3]: only in new ("e")`}},
+		{"a value changed in place", `["x","x","y"]`, `["x","y","y"]`, nil, []string{`$[1]: old "x", new "y"`}},
+		{"an extra item that is ignored", `{"xs":[1]}`, `{"xs":[1,2]}`, []string{"$.xs[*]"}, []string{`$.xs: old 1 items, new 2 items`}},
 		{"odd key", `{"a b":1}`, `{"a b":2}`, nil, []string{`$["a b"]: old 1, new 2`}},
 		{"ignore recursive", `{"id":1,"posts":[{"id":5,"t":"x"}]}`, `{"id":2,"posts":[{"id":9,"t":"x"}]}`,
 			[]string{"$..id"}, nil},
@@ -77,5 +86,44 @@ func TestDescribeShortensLongStrings(t *testing.T) {
 	got := describe(strings.Repeat("ş", 200))
 	if r := []rune(got); len(r) != 80 || !strings.HasSuffix(got, "...") {
 		t.Fatalf("got %d runes: %q", len(r), got)
+	}
+}
+
+// Two long texts that differ at their end showed the same 80 characters on
+// both sides.
+func TestLongTextsShowWhereTheyDiffer(t *testing.T) {
+	same := strings.Repeat("aynı metin ", 30)
+	got := JSON(same+"bir", same+"iki", nil)
+	want := `$: old ..."nı metin aynı metin bir", new ..."nı metin aynı metin iki"`
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDecodeRefusesWhatFollows(t *testing.T) {
+	for _, s := range []string{`{"a":1}{"b"`, `{"a":1} x`, `[1]]`, ``} {
+		if v, err := Decode([]byte(s)); err == nil {
+			t.Errorf("Decode(%q) = %v, want an error", s, v)
+		}
+	}
+	if _, err := Decode([]byte("{\"a\":1}\n\n")); err != nil {
+		t.Errorf("a line end after the document: %v", err)
+	}
+}
+
+func TestText(t *testing.T) {
+	for _, c := range []struct {
+		name, old, new string
+		want           []string
+	}{
+		{"same", "id,name\n1,Ada\n", "id,name\n1,Ada\n", nil},
+		{"a changed line", "id,name\n1,Ada\n2,Can\n", "id,name\n1,Ada\n2,Cem\n", []string{`line 3: old "2,Can", new "2,Cem"`}},
+		{"a line put in", "id\n2\n3", "id\n1\n2\n3", []string{`line 2: only in new ("1")`}},
+		{"a line gone", "id\n1\n2", "id\n2", []string{`line 2: missing in new (old "1")`}},
+		{"line ends", "a\r\nb", "a\nb", []string{`line 1: old "a\r", new "a"`}},
+	} {
+		if got := Text(c.old, c.new); strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
 	}
 }

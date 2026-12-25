@@ -4,8 +4,11 @@ package diff
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"slices"
 	"sort"
 )
 
@@ -18,6 +21,11 @@ func Decode(data []byte) (any, error) {
 	var v any
 	if err := dec.Decode(&v); err != nil {
 		return nil, err
+	}
+	// What follows the document is part of the answer, and no client reads
+	// past it.
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("more after the end of the document")
 	}
 	return v, nil
 }
@@ -50,6 +58,10 @@ func (c *comparer) add(loc []step, msg string, args ...any) {
 	c.diffs = append(c.diffs, format(loc)+": "+fmt.Sprintf(msg, args...))
 }
 
+func (c *comparer) line(index int, msg string, args ...any) {
+	c.diffs = append(c.diffs, fmt.Sprintf("line %d: ", index+1)+fmt.Sprintf(msg, args...))
+}
+
 func (c *comparer) compare(loc []step, a, b any) {
 	if c.ignored(loc) {
 		return
@@ -72,7 +84,8 @@ func (c *comparer) compare(loc []step, a, b any) {
 		c.compareArrays(loc, av, bv)
 	default:
 		if !scalarEqual(a, b) {
-			c.add(loc, "old %s, new %s", describe(a), describe(b))
+			o, n := describePair(a, b)
+			c.add(loc, "old %s, new %s", o, n)
 		}
 	}
 }
@@ -118,13 +131,45 @@ func (c *comparer) compareArrays(loc []step, a, b []any) {
 		return
 	}
 
-	for i := range min(len(a), len(b)) {
-		c.compare(append(loc[:len(loc):len(loc)], step{index: i}), a[i], b[i])
+	at := func(i int) []step { return append(loc[:len(loc):len(loc)], step{index: i}) }
+	differ, matched := gaps(len(a), len(b), maxReorder, func(i, j int) bool { return c.equal(at(i), a[i], b[j]) })
+	if len(a) == len(b) {
+		// Items that changed where they stand read best place by place;
+		// lined up they are only where some came and others went.
+		inPlace := 0
+		for i := range a {
+			if c.equal(at(i), a[i], b[i]) {
+				inPlace++
+			}
+		}
+		mixed := slices.ContainsFunc(differ, func(g gap) bool { return g.a0 < g.a1 && g.b0 < g.b1 })
+		if mixed || inPlace >= matched {
+			differ = []gap{{0, len(a), 0, len(b)}}
+		}
+	}
+
+	// An item is named by its place in the old list, one only the new list
+	// has by its place there.
+	for _, g := range differ {
+		paired := min(g.a1-g.a0, g.b1-g.b0)
+		for k := range paired {
+			c.compare(at(g.a0+k), a[g.a0+k], b[g.b0+k])
+		}
+		for i := g.a0 + paired; i < g.a1; i++ {
+			if !c.ignored(at(i)) {
+				c.add(at(i), "missing in new (old %s)", brief(a[i]))
+			}
+		}
+		for j := g.b0 + paired; j < g.b1; j++ {
+			if !c.ignored(at(j)) {
+				c.add(at(j), "only in new (%s)", brief(b[j]))
+			}
+		}
 	}
 }
 
-// maxReorder caps the arrays checked for a reordering: the check compares
-// every item with every other.
+// maxReorder caps the arrays checked for a reordering or lined up: both
+// compare every item with every other.
 const maxReorder = 200
 
 // reordered returns, when b holds exactly a's items in another order, the
@@ -214,8 +259,43 @@ func describe(v any) string {
 	}
 }
 
+// brief is describe with an object or array written out, to tell which item
+// of a list it is.
+func brief(v any) string {
+	switch v.(type) {
+	case map[string]any, []any:
+		if out, err := json.Marshal(v); err == nil {
+			return shorten(string(out))
+		}
+	}
+	return describe(v)
+}
+
+// describePair renders two values that differ. Two long texts that begin
+// alike are shown from shortly before the first difference, which their
+// first 80 characters would not show.
+func describePair(a, b any) (string, string) {
+	o, oldText := a.(string)
+	n, newText := b.(string)
+	if !oldText || !newText {
+		return describe(a), describe(b)
+	}
+	x, y := []rune(o), []rune(n)
+	at := 0
+	for at < len(x) && at < len(y) && x[at] == y[at] {
+		at++
+	}
+	if at < limit/2 {
+		return describe(a), describe(b)
+	}
+	from := at - limit/4
+	return "..." + describe(string(x[from:])), "..." + describe(string(y[from:]))
+}
+
+// limit is how many characters of a value a difference shows.
+const limit = 80
+
 func shorten(s string) string {
-	const limit = 80
 	r := []rune(s)
 	if len(r) <= limit {
 		return s

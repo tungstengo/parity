@@ -4,6 +4,8 @@ parity follows [semantic versioning](https://semver.org). Until 1.0 a minor rele
 
 ## Unreleased
 
+## v0.1.1 (2026-12-25)
+
 Answers that differ, or that prove nothing, no longer pass as the same. **A run that was green can turn red**: each line below that says so names what to do when the difference is meant.
 
 - Fixed: these passed as the same.

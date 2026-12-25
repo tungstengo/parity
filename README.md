@@ -1,6 +1,6 @@
 # parity
 
-Prove that a port behaves like the original. `parity` sends the same requests to your old Laravel PHP app and to its Laravel for Go (or Rust) rewrite, then reports every difference: status codes, redirects, JSON field by field, Inertia page props, and the rows each request adds, changes or removes in the database.
+Prove that a port behaves like the original. `parity` sends the same requests to your old Laravel PHP app and to its Laravel for Go (or Rust) rewrite, then reports every difference: status codes, redirects, JSON field by field, Inertia page props, texts line by line, and the rows each request adds, changes or removes in the database.
 
 It is a single binary, it exits non-zero when the apps differ, and it writes JUnit XML, so it drops into CI next to your tests.
 
@@ -11,13 +11,14 @@ PASS  Home page (scenarios/home.yaml)
   ok    1. GET /  [200]
 FAIL  Log in and publish a post (scenarios/posts.yaml)
   reset both apps (2.3s)
-  ok    1. POST /login  [302]
-  diff  2. POST /posts
+  ok    1. GET /login  [200]
+  ok    2. POST /login  [302]
+  diff  3. POST /posts
         location: old "/posts", new "/posts?created=1"
-  diff  3. GET /api/posts
+  diff  4. GET /api/posts
         json $.data[0].title: old "First post", new "Second post"
 
-2 scenarios, 1 failed; 4 steps, 2 with differences
+2 scenarios, 1 failed; 5 steps, 2 with differences
 ```
 
 ## Install
@@ -68,11 +69,12 @@ ignore:
 | `compare_headers` | Response headers compared on every step (none by default) |
 | `ignore.columns` | Columns left out of tracked rows |
 | `ignore.json` | Paths left out of JSON bodies and Inertia pages: `$.a.b`, `$..a`, `[*]`, `[n]` |
+| `ignore.text` | Regular expressions; what they match is left out of texts, such as the time in a CSV download |
 | `csrf` | Cookie and header the token travels in; defaults `XSRF-TOKEN` / `X-XSRF-TOKEN`, as in both Laravel PHP and Laravel for Go. Per side: `old.csrf`, `new.csrf` |
 
 ## Scenarios
 
-A scenario is a YAML file in `scenarios/`: steps sent to both apps in order.
+A scenario is a YAML file in `scenarios/` or a folder in it, one a file: steps sent to both apps in order.
 
 ```yaml
 name: Log in and publish a post
@@ -87,16 +89,17 @@ steps:
     inertia: true          # ask the way the Inertia client does; compare the page JSON
 ```
 
-Each side gets its own cookie jar, so logins and CSRF tokens are kept apart. `post` sends the form urlencoded with the CSRF cookie's value in the header, like Axios and Inertia do. Redirects are not followed: the `Location` itself is compared.
+Each side gets its own cookie jar, so logins and CSRF tokens are kept apart. `post` sends the form urlencoded with the CSRF cookie's value in the header, like Axios and Inertia do. Open a page with `get` before the first `post`, as a browser does: without the cookie both apps refuse the form. A form's values are sent as the file has them (`12.50` stays `12.50`, `007` stays `007`). Redirects are not followed: the `Location` itself is compared.
 
 ## What is compared
 
 | Layer | How |
 | --- | --- |
-| Status | Exactly |
-| Redirects | `Location`: a redirect to the app's own host is compared as a path, query parameters in sorted order |
-| JSON | Structurally, field by field, minus `ignore.json`; array order matters, and an array that holds the same items in another order is one line naming the new order |
-| Inertia | Component name and props, read from `X-Inertia` answers or from the HTML (`data-page` in Inertia v1/v2, the JSON script of v3). A 409 version mismatch is followed like a browser would |
+| Status | Exactly. Two apps that both answer 500 or more, or 419 (an expired form), are alike and prove nothing: that is a difference too, unless the step's `expect` names the status |
+| Redirects | `Location`: a redirect to the app's own host is compared as a path with its fragment, query parameters in sorted order; one that moves between http and https says so |
+| JSON | Structurally, field by field, minus `ignore.json`; array order matters. An array that holds the same items in another order is one line naming the new order, and an item that came or went is one line too |
+| Inertia | Component name, props, flash data and which props are deferred, read from `X-Inertia` answers or from the HTML (`data-page` in Inertia v1/v2, the JSON script of v3). A 409 version mismatch is followed like a browser would |
+| Text | Any other text, such as CSV, XML or plain text, line by line, minus `ignore.text` |
 | Headers | Only those in `compare_headers`; `content-type` ignoring case and spaces |
 | Database | The rows each step added and removed in `track_tables`, per side, as multisets. An update one side made shows as one line, `row changed only in new: {…} col: from X to Y`; a row both sides wrote with different values as `row differs: {…} col: old X, new Y`; an update that only touched ignored columns disappears. Two forms count as one row when they have the same columns, share a non-null value and differ in at most half of them. Values are normalised: booleans to `1`/`0`, times to UTC |
 
@@ -104,7 +107,9 @@ Each side gets its own cookie jar, so logins and CSRF tokens are kept apart. `po
 
 Parity proves what it compares, and only that. Know where it stops:
 
-- **HTML pages that are not Inertia.** A Blade page is compared by status and redirect only, not by its markup. Check those with your own tests, or put their data behind Inertia or JSON first.
+- **HTML pages that are not Inertia, and files.** A Blade page, a PDF or an image is compared by status, redirect and kind, not by what is in it; the step carries a note when the two sides differ there. Check those with your own tests, or put their data behind Inertia or JSON first.
+- **Cookies**, but for what the session in them changes in the next answers.
+- **Requests other than GET and a posted form.** No JSON bodies, uploads, lists in a form or headers of your own, such as `Authorization`. A PUT, PATCH or DELETE goes the way a Laravel form sends it: a `post` with `_method: PUT` in the form.
 - **Order inside arrays matters, order of keys does not.** A list the new app returns in another order is a difference, which is usually right (a sorted list) and sometimes noise (an unordered set): ignore that field with `ignore.json`.
 - **Only the tables in `track_tables`.** Writes to other tables, files, queues, mail and calls to other services are not seen. Track every table the scenario touches.
 - **One request at a time.** Each side runs the steps in order with one session; races, locks and load are out of scope.
@@ -131,7 +136,7 @@ Exit codes: `0` the apps match, `1` they differ, `2` parity could not run (a bad
 parity explain scenarios/posts.yaml 4 --markdown
 ```
 
-prints the step's context (the steps before it, the form it sent), the differences, and what each app answered, ending with an instruction to make the port answer like the original. Paste it into Claude Code, Cursor or an issue. Password fields are masked.
+prints the step's context (the steps before it, the form it sent), the differences, and what each app answered, ending with an instruction to make the port answer like the original. Paste it into Claude Code, Cursor or an issue. Values whose name says password, secret, token, key, card number or the like are shown as `***`; the rest is as the apps answered, so read it before you post it.
 
 ## In CI
 

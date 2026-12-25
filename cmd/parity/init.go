@@ -39,6 +39,8 @@ ignore:
   columns: [id, created_at, updated_at, remember_token]
   # Paths left out of JSON bodies and Inertia pages.
   json: ["$..id", "$..created_at", "$..updated_at", "$.props.head"]
+  # Regular expressions left out of texts, such as a CSV download.
+  # text: ['\d{4}-\d\d-\d\d \d\d:\d\d:\d\d']
 
 # Both Laravel PHP and Laravel for Go use these; change them per side with
 # old.csrf / new.csrf.

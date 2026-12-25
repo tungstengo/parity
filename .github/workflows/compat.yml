@@ -1,0 +1,89 @@
+name: Compatibility
+
+# Every night, the php-blog example's Go port on the newest Laravel for Go
+# (betas included) and the newest stable Go, compared with the PHP app. It
+# never blocks a pull request: a failure opens (or comments on) one issue,
+# and the next green night closes it. Run it by hand from the Actions tab,
+# with a version to try one before it is the newest.
+
+on:
+  schedule:
+    - cron: '47 3 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Laravel for Go version (empty: the newest published)'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: php-blog on the newest Laravel for Go
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.move.outputs.version }}
+      pinned: ${{ steps.move.outputs.pinned }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: examples/php-blog/go/package-lock.json
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: pdo_sqlite, sqlite3, mbstring
+          tools: composer:v2
+      - name: Move the example to the Laravel for Go under test
+        id: move
+        env:
+          VERSION: ${{ inputs.version }}
+        run: scripts/compat.sh "$VERSION"
+      - run: scripts/php-blog-e2e.sh
+      - name: go vet, go test (the example)
+        run: go vet ./examples/php-blog/go/... && go test ./examples/php-blog/go/...
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: php-blog-parity-report
+          path: examples/php-blog/reports/
+          if-no-files-found: ignore
+
+  report:
+    name: Report
+    needs: test
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Nightly compatibility check fails
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      VERSION: ${{ needs.test.outputs.version }}
+      PINNED: ${{ needs.test.outputs.pinned }}
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          open="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number')"
+          if [ "${{ needs.test.result }}" = "success" ]; then
+            if [ -n "$open" ]; then
+              gh issue close "$open" --comment "Green again with Laravel for Go ${VERSION}: $RUN"
+            fi
+            exit 0
+          fi
+          body="The php-blog example (pinned to Laravel for Go ${PINNED}) fails with Laravel for Go ${VERSION} and the newest stable Go: $RUN"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "Still failing. $body"
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi

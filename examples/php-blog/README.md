@@ -4,7 +4,7 @@ A small blog written twice: once in Laravel PHP (`php/`) and once in Laravel for
 
 | | Old | New |
 | --- | --- | --- |
-| App | `php/` (Laravel 13, inertia-laravel 3) | `go/` (Laravel for Go 0.3) |
+| App | `php/` (Laravel 13, inertia-laravel 3) | `go/` (Laravel for Go 0.5) |
 | URL | http://127.0.0.1:8100 | http://127.0.0.1:8200 |
 | Database | `php/database/database.sqlite` | `go/storage/database.sqlite` |
 

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -25,6 +28,7 @@ const (
 var (
 	errDifferences = errors.New("differences found")
 	errSetup       = errors.New("some scenarios could not run; see the errors above")
+	errStopped     = errors.New("stopped before the end; nothing is reported")
 )
 
 func execute(args []string, stdout, stderr io.Writer) int {
@@ -33,7 +37,13 @@ func execute(args []string, stdout, stderr io.Writer) int {
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 
-	err := root.Execute()
+	// Ctrl+C stops what parity started, such as a reset, before parity ends;
+	// a second one ends it at once.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	context.AfterFunc(ctx, stop)
+
+	err := root.ExecuteContext(ctx)
 	switch {
 	case err == nil:
 		return exitOK
@@ -99,6 +109,9 @@ func newRunCmd() *cobra.Command {
 			failed, setupFailed := false, false
 			for _, sc := range scenarios {
 				res := r.Run(cmd.Context(), sc)
+				if cmd.Context().Err() != nil {
+					return errStopped
+				}
 				results = append(results, res)
 				failed = failed || res.Failed()
 				setupFailed = setupFailed || res.Errored()

@@ -48,6 +48,9 @@ an AI agent fixing the port:
 			r.NoReset, r.Explain = noReset, number
 			defer r.Close()
 			res := r.Run(cmd.Context(), sc)
+			if cmd.Context().Err() != nil {
+				return errStopped
+			}
 
 			in := report.ExplainInput{Result: res, Step: sc.Steps[number-1], OldURL: cfg.Old.URL, NewURL: cfg.New.URL, Headers: cfg.CompareHeaders}
 			if err := report.Explain(cmd.OutOrStdout(), in, markdown); err != nil {

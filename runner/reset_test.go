@@ -6,9 +6,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tungstengo/parity/scenario"
 )
@@ -149,5 +151,27 @@ func TestTail(t *testing.T) {
 	got := tail("a\r\nb\r\nc\r\nd\r\n", 2)
 	if got != "\n    | c\n    | d" {
 		t.Errorf("tail = %q", got)
+	}
+}
+
+// The limit stops what the shell started too: its child held the output
+// open, and parity waited for it to end.
+func TestAResetThatHangsIsStopped(t *testing.T) {
+	limit := resetTimeout
+	resetTimeout = time.Second
+	t.Cleanup(func() { resetTimeout = limit })
+
+	command := "sleep 60; echo done"
+	if runtime.GOOS == "windows" {
+		command = "ping -n 60 127.0.0.1"
+	}
+	start := time.Now()
+	err := runReset(t.Context(), command, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "timed out after 1s") {
+		t.Errorf("err = %v, want a time-out", err)
+	}
+	// Below WaitDelay: the child was stopped, not only left behind.
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the reset took %s with a limit of 1s", took)
 	}
 }

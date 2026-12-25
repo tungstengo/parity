@@ -10,7 +10,7 @@ import (
 
 // resetTimeout bounds one reset command; migrate:fresh with seeders on a
 // large app can take a while...
-const resetTimeout = 5 * time.Minute
+var resetTimeout = 5 * time.Minute
 
 // runReset runs command in dir through the system shell and returns an error
 // carrying the tail of its output when it fails.
@@ -20,6 +20,10 @@ func runReset(ctx context.Context, command, dir string) error {
 
 	cmd := shellCommand(ctx, command)
 	cmd.Dir = dir
+	// Stop what the shell started, not the shell alone, and do not wait for
+	// an output that something still holds open.
+	cmd.Cancel = func() error { return killTree(cmd.Process) }
+	cmd.WaitDelay = 5 * time.Second
 
 	var out bytes.Buffer
 	cmd.Stdout = &out

@@ -2,13 +2,17 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func statusApp(t *testing.T, postsStatus int) string {
@@ -155,5 +159,34 @@ func TestRunCommandConfigError(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "parity:") {
 		t.Fatalf("stderr = %q", &stderr)
+	}
+}
+
+// Ctrl+C cancels the command's context: the reset it runs is stopped, and
+// half a run is not reported as a whole one.
+func TestAStoppedRun(t *testing.T) {
+	config, dir := project(t, statusApp(t, 200), statusApp(t, 200))
+	hang := "sleep 60"
+	if runtime.GOOS == "windows" {
+		hang = "ping -n 60 127.0.0.1"
+	}
+	body, _ := os.ReadFile(config)
+	body = bytes.ReplaceAll(body, []byte("}\n"), []byte(", reset: '"+hang+"'}\n"))
+	if err := os.WriteFile(config, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	root := newRootCmd()
+	root.SetArgs([]string{"run", "-c", config, "--scenarios", dir})
+	root.SetOut(&out)
+	start := time.Now()
+	if err := root.ExecuteContext(ctx); !errors.Is(err, errStopped) {
+		t.Errorf("err = %v, want %v", err, errStopped)
+	}
+	if took := time.Since(start); took > 5*time.Second || out.Len() != 0 {
+		t.Errorf("stopped after %s, having written %q", took, &out)
 	}
 }

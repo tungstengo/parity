@@ -72,6 +72,8 @@ ignore:
 | `ignore.text` | Regular expressions; what they match is left out of texts, such as the time in a CSV download |
 | `csrf` | Cookie and header the token travels in; defaults `XSRF-TOKEN` / `X-XSRF-TOKEN`, as in both Laravel PHP and Laravel for Go. Per side: `old.csrf`, `new.csrf` |
 
+**Run parity against test copies of both apps, never against the database your users use.** `migrate:fresh` drops every table, before every scenario, and the steps write to the database as a user would. Look at the `.env` in both folders first: `reset` goes to the database it names.
+
 ## Scenarios
 
 A scenario is a YAML file in `scenarios/` or a folder in it, one a file: steps sent to both apps in order.
@@ -97,9 +99,9 @@ Each side gets its own cookie jar, so logins and CSRF tokens are kept apart. `po
 | --- | --- |
 | Status | Exactly. Two apps that both answer 500 or more, or 419 (an expired form), are alike and prove nothing: that is a difference too, unless the step's `expect` names the status |
 | Redirects | `Location`: a redirect to the app's own host is compared as a path with its fragment, query parameters in sorted order; one that moves between http and https says so |
-| JSON | Structurally, field by field, minus `ignore.json`; array order matters. An array that holds the same items in another order is one line naming the new order, and an item that came or went is one line too |
+| JSON | Structurally, field by field, minus `ignore.json`; array order matters. In an array of up to 200 items, the same items in another order are one line naming the new order; an item that came or went is one line, after one with the two counts |
 | Inertia | Component name, props, flash data and which props are deferred, read from `X-Inertia` answers or from the HTML (`data-page` in Inertia v1/v2, the JSON script of v3). A 409 version mismatch is followed like a browser would |
-| Text | Any other text, such as CSV, XML or plain text, line by line, minus `ignore.text` |
+| Text | Any other text in UTF-8, such as CSV, XML or plain text, line by line, minus `ignore.text`; in another encoding it counts as a file |
 | Headers | Only those in `compare_headers`; `content-type` ignoring case and spaces |
 | Database | The rows each step added and removed in `track_tables`, per side, as multisets. An update one side made shows as one line, `row changed only in new: {…} col: from X to Y`; a row both sides wrote with different values as `row differs: {…} col: old X, new Y`; an update that only touched ignored columns disappears. Two forms count as one row when they have the same columns, share a non-null value and differ in at most half of them. Values are normalised: booleans to `1`/`0`, times to UTC |
 
@@ -136,7 +138,7 @@ Exit codes: `0` the apps match, `1` they differ, `2` parity could not run (a bad
 parity explain scenarios/posts.yaml 4 --markdown
 ```
 
-prints the step's context (the steps before it, the form it sent), the differences, and what each app answered, ending with an instruction to make the port answer like the original. Paste it into Claude Code, Cursor or an issue. Values whose name says password, secret, token, key, card number or the like are shown as `***`; the rest is as the apps answered, so read it before you post it.
+prints the step's context (the steps before it, the form it sent), the differences, and what each app answered, ending with an instruction to make the port answer like the original. Paste it into Claude Code, Cursor or an issue. Values whose name says password, secret, token, API key, private key, card number or the like are shown as `***`; another key, such as `access_key`, and a token that is a number are not. The rest is as the apps answered, so read it before you post it. Only `explain` hides them: what `parity run` prints and its reports show every value.
 
 ## In CI
 
@@ -144,8 +146,14 @@ prints the step's context (the steps before it, the form it sent), the differenc
 - run: parity run --junit parity.xml --html parity.html
 - uses: actions/upload-artifact@v4
   if: always()
-  with: {name: parity-report, path: "parity.*"}
+  with:
+    name: parity-report
+    path: |
+      parity.xml
+      parity.html
 ```
+
+Name the two files: `parity.*` would take `parity.yaml` along, with the database passwords in it.
 
 ## Example
 
